@@ -84,10 +84,22 @@ export function MaistrySlipPage() {
   const [maistries, setMaistries] = useState(INITIAL_MAISTRIES);
   const [selectedSiteId, setSelectedSiteId] = useState(paramSiteId || 'SITE-01');
   const [selectedMaistryId, setSelectedMaistryId] = useState(paramContractorId || '');
+  const [loadedSlipMeta, setLoadedSlipMeta] = useState(null);
 
-  // Dates (7-day week period)
+  // Dates
+  const [slipDate, setSlipDate] = useState(paramDate || toYMD(new Date()));
   const [startDate, setStartDate] = useState(initialMonday);
   const [endDate, setEndDate] = useState(initialSunday);
+
+  const handleSlipDateChange = (newDate) => {
+    setSlipDate(newDate);
+    if (newDate) {
+      const mon = getMondayOfWeek(newDate);
+      const sun = getSundayOfWeek(mon);
+      setStartDate(mon);
+      setEndDate(sun);
+    }
+  };
 
   // Slip Style Theme: 'white' or 'yellow'
   const [slipTheme, setSlipTheme] = useState('white');
@@ -113,8 +125,20 @@ export function MaistrySlipPage() {
     if (slip.maistry_id || slip.contractor_id || slip.subcontractor_id) {
       setSelectedMaistryId(String(slip.maistry_id || slip.contractor_id || slip.subcontractor_id));
     }
-    const slipStart = slip.start_date || slip.week_start || slip.wage_date;
-    const slipEnd = slip.end_date || slip.week_end || slip.wage_date;
+    const slipStart = slip.start_date || slip.week_start || slip.wage_date || paramDate;
+    const slipEnd = slip.end_date || slip.week_end;
+    const slipDateVal = slip.date || slip.wage_date || slip.payment_date || paramDate;
+    if (slipDateVal) {
+      setSlipDate(slipDateVal);
+    }
+    if (slip.site_name || slip.contractor_name || slip.client_name || slip.trade) {
+      setLoadedSlipMeta({
+        site_name: slip.site_name,
+        client_name: slip.client_name,
+        contractor_name: slip.contractor_name || slip.subcontractor_name,
+        trade: slip.trade || slip.trade_category,
+      });
+    }
     if (slipStart) {
       const mon = getMondayOfWeek(slipStart);
       const sun = getSundayOfWeek(mon);
@@ -133,9 +157,11 @@ export function MaistrySlipPage() {
       const mon = getMondayOfWeek(slipStart || new Date());
       let dayIdx = 4;
       if (slipStart && mon) {
-        const d1 = new Date(slipStart);
-        const d0 = new Date(mon);
-        const diff = Math.round((d1 - d0) / 86400000);
+        const p1 = String(slipStart).split('-').map(Number);
+        const p0 = String(mon).split('-').map(Number);
+        const d1 = new Date(p1[0], p1[1] - 1, p1[2]);
+        const d0 = new Date(p0[0], p0[1] - 1, p0[2]);
+        const diff = Math.round((d1.getTime() - d0.getTime()) / 86400000);
         if (diff >= 0 && diff < 7) dayIdx = diff;
       }
 
@@ -169,9 +195,11 @@ export function MaistrySlipPage() {
       const mon = getMondayOfWeek(slipStart || new Date());
       let dayIdx = 4;
       if (slipStart && mon) {
-        const d1 = new Date(slipStart);
-        const d0 = new Date(mon);
-        const diff = Math.round((d1 - d0) / 86400000);
+        const p1 = String(slipStart).split('-').map(Number);
+        const p0 = String(mon).split('-').map(Number);
+        const d1 = new Date(p1[0], p1[1] - 1, p1[2]);
+        const d0 = new Date(p0[0], p0[1] - 1, p0[2]);
+        const diff = Math.round((d1.getTime() - d0.getTime()) / 86400000);
         if (diff >= 0 && diff < 7) dayIdx = diff;
       }
 
@@ -212,24 +240,46 @@ export function MaistrySlipPage() {
         if (found) {
           loadSlipIntoForm(found);
         } else {
-          const cleanId = String(editId).replace(/^dwr-/, '');
+          const cleanId = String(editId).replace(/^dwr-/i, '');
           if (/^\d+$/.test(cleanId)) {
             dailyWagesApi.get(cleanId).then(res => {
               const reg = res?.data?.daily_wage;
               if (reg) {
+                const sDate = reg.wage_date || paramDate;
+                if (sDate) {
+                  setSlipDate(sDate);
+                  const mon = getMondayOfWeek(sDate);
+                  const sun = getSundayOfWeek(mon);
+                  setStartDate(mon);
+                  setEndDate(sun);
+                }
+                const ref = reg.register_no || `DWR-${String(reg.id).padStart(5, '0')}`;
+                setRefNo(ref);
+                if (reg.site_id) setSelectedSiteId(String(reg.site_id));
+                if (reg.subcontractor_id) setSelectedMaistryId(String(reg.subcontractor_id));
+                setLoadedSlipMeta({
+                  site_name: reg.site_name,
+                  client_name: reg.client_name || 'ALAGURAJA',
+                  contractor_name: reg.contractor_name,
+                  trade: reg.trade || reg.trade_name || 'PAINTER',
+                });
                 loadSlipIntoForm({
                   ...reg,
                   id: `dwr-${reg.id}`,
-                  voucher_no: reg.register_no || `DWR-${reg.id}`,
-                  ref_no: reg.register_no || `DWR-${reg.id}`,
-                  week_start: reg.wage_date,
-                  week_end: reg.wage_date,
+                  voucher_no: ref,
+                  ref_no: ref,
+                  date: sDate,
+                  wage_date: sDate,
+                  week_start: sDate,
+                  week_end: sDate,
                   site_id: String(reg.site_id),
                   contractor_id: String(reg.subcontractor_id),
                   lines: reg.lines || []
                 });
               }
-            }).catch(() => {});
+            }).catch((err) => {
+              console.error('Failed to load daily wage register:', err);
+            });
           }
         }
       } else if (paramContractorId) {
@@ -246,6 +296,7 @@ export function MaistrySlipPage() {
     if (paramContractorId) setSelectedMaistryId(String(paramContractorId));
     if (paramSiteId) setSelectedSiteId(String(paramSiteId));
     if (paramDate) {
+      setSlipDate(paramDate);
       const mon = getMondayOfWeek(paramDate);
       const sun = getSundayOfWeek(mon);
       setStartDate(mon);
@@ -336,12 +387,30 @@ export function MaistrySlipPage() {
   }, [paramContractorId]);
 
   const selectedSite = useMemo(() => {
-    return sites.find(s => s.id === selectedSiteId) || sites[0] || { name: 'BHARANI GARDEN', client: 'Sakthivel' };
-  }, [sites, selectedSiteId]);
+    const found = sites.find(s => String(s.id) === String(selectedSiteId));
+    if (found) return found;
+    if (loadedSlipMeta?.site_name) {
+      return {
+        id: selectedSiteId,
+        name: loadedSlipMeta.site_name,
+        client: loadedSlipMeta.client_name || 'ALAGURAJA'
+      };
+    }
+    return sites[0] || { name: 'BHARANI CORTON', client: 'ALAGURAJA' };
+  }, [sites, selectedSiteId, loadedSlipMeta]);
 
   const selectedMaistry = useMemo(() => {
-    return maistries.find(m => m.id === selectedMaistryId) || maistries[0] || { name: 'Saravanan (Centering)', trade: 'Centering' };
-  }, [maistries, selectedMaistryId]);
+    const found = maistries.find(m => String(m.id) === String(selectedMaistryId));
+    if (found) return found;
+    if (loadedSlipMeta?.contractor_name) {
+      return {
+        id: selectedMaistryId,
+        name: loadedSlipMeta.contractor_name,
+        trade: loadedSlipMeta.trade || 'PAINTER'
+      };
+    }
+    return maistries[0] || { name: 'KANNADHASAN', trade: 'PAINTER' };
+  }, [maistries, selectedMaistryId, loadedSlipMeta]);
 
   // Compute 7 days list from startDate with timezone immunity
   const dateColumns = useMemo(() => {
@@ -471,7 +540,7 @@ export function MaistrySlipPage() {
     });
   };
 
-  // Calculate totals
+  // Calculate totals with editable maistry percentage
   const { subTotal, grandTotal, maistryCommission } = useMemo(() => {
     let total = 0;
     categories.forEach(cat => {
@@ -482,8 +551,9 @@ export function MaistrySlipPage() {
       });
     });
 
+    const isCommissionActive = Boolean(enableMaistryPct && Number(maistryPctValue) > 0);
     let commission = 0;
-    if (enableMaistryPct) {
+    if (isCommissionActive) {
       commission = Math.round(total * (Number(maistryPctValue) / 100));
     }
 
@@ -502,7 +572,7 @@ export function MaistrySlipPage() {
   }, [categories, enableMaistryPct, maistryPctValue, roundOff]);
 
   // Reload Logs from DB and Site Labour Store
-  const handleReloadLogs = async (targetConId = null, targetStart = null, targetSiteId = null) => {
+  const handleReloadLogs = async (targetConId = null, targetStart = null, targetSiteId = null, forceAutoAlign = false) => {
     const conId = targetConId || selectedMaistryId;
     if (!conId) return;
 
@@ -590,8 +660,8 @@ export function MaistrySlipPage() {
       // Check if any logs fall in current [effectiveStart, effectiveEnd]
       let logsInRange = deduplicatedLogs.filter(l => l.date >= effectiveStart && l.date <= effectiveEnd);
 
-      // If no logs in current range, find the latest log date and auto-align the 7-day week!
-      if (logsInRange.length === 0 && deduplicatedLogs.length > 0) {
+      // Only auto-align the week if explicitly requested by user (e.g., clicking Auto-Align button)
+      if (forceAutoAlign && logsInRange.length === 0 && deduplicatedLogs.length > 0) {
         const sortedLogs = [...deduplicatedLogs].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
         const latestDate = sortedLogs[0].date;
         if (latestDate) {
@@ -704,9 +774,14 @@ export function MaistrySlipPage() {
     }
   };
 
+  const isInitialMaistryMount = useRef(true);
   // Auto-reload logs when contractor changes
   useEffect(() => {
-    if (selectedMaistryId) {
+    if (isInitialMaistryMount.current) {
+      isInitialMaistryMount.current = false;
+      return;
+    }
+    if (selectedMaistryId && !editId) {
       handleReloadLogs(selectedMaistryId);
     }
   }, [selectedMaistryId]);
@@ -819,9 +894,10 @@ export function MaistrySlipPage() {
     site_name: selectedSite.name,
     contractor_name: selectedMaistry.name,
     trade_category: selectedMaistry.trade,
+    date: slipDate || endDate,
+    payment_date: slipDate || endDate,
     week_start: startDate,
     week_end: endDate,
-    payment_date: endDate,
     categories: categories
       .map(cat => ({
         ...cat,
@@ -831,9 +907,11 @@ export function MaistrySlipPage() {
         })
       }))
       .filter(cat => cat.items && cat.items.length > 0),
+    sub_total: subTotal,
     grand_total: grandTotal,
     enable_maistry_pct: enableMaistryPct,
     maistry_pct_value: maistryPctValue,
+    commission_amount: maistryCommission,
   });
 
   const handlePrint = () => {
@@ -1014,8 +1092,8 @@ export function MaistrySlipPage() {
 
       {/* Control / Selector Card */}
       <div className="bg-surface rounded-xl border border-border p-4 mb-6 shadow-sm">
-        {/* Row 1: Site, Maistry, Dates */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+        {/* Row 1: Site, Maistry, Slip Date, Week Start, Week End */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 mb-4">
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">
               1. SELECT SITE
@@ -1052,8 +1130,20 @@ export function MaistrySlipPage() {
           </div>
 
           <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider text-primary font-extrabold mb-1.5 flex items-center gap-1">
+              <Calendar className="w-3.5 h-3.5" /> 3. SLIP DATE
+            </label>
+            <Input
+              type="date"
+              value={slipDate}
+              onChange={(e) => handleSlipDateChange(e.target.value)}
+              className="w-full text-xs font-bold border-primary/40 focus:border-primary shadow-2xs"
+            />
+          </div>
+
+          <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">
-              3. START DATE
+              4. WEEK START (MON)
             </label>
             <Input
               type="date"
@@ -1068,7 +1158,7 @@ export function MaistrySlipPage() {
 
           <div>
             <label className="block text-[11px] font-bold uppercase tracking-wider text-text-muted mb-1.5">
-              4. END DATE
+              5. WEEK END (SUN)
             </label>
             <Input
               type="date"
@@ -1098,7 +1188,7 @@ export function MaistrySlipPage() {
           </button>
           <button
             type="button"
-            onClick={() => handleReloadLogs()}
+            onClick={() => handleReloadLogs(null, null, null, true)}
             className="px-2.5 py-1 text-xs font-semibold rounded bg-primary/10 hover:bg-primary/20 text-primary border border-primary/20 transition-colors flex items-center gap-1 cursor-pointer"
             title="Auto-detect and align to week with recorded logs"
           >
@@ -1144,16 +1234,57 @@ export function MaistrySlipPage() {
             </Button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4">
-            <label className="flex items-center gap-1.5 text-xs text-text-primary cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={enableMaistryPct}
-                onChange={(e) => setEnableMaistryPct(e.target.checked)}
-                className="rounded border-border text-primary focus:ring-primary h-3.5 w-3.5"
-              />
-              <span>{selectedMaistry.name} (%)</span>
-            </label>
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Editable Maistry Percentage */}
+            <div className="flex items-center gap-2 bg-surface-muted/60 p-1 rounded-lg border border-border">
+              <label className="flex items-center gap-1.5 text-xs text-text-primary cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={enableMaistryPct}
+                  onChange={(e) => setEnableMaistryPct(e.target.checked)}
+                  className="rounded border-border text-primary focus:ring-primary h-3.5 w-3.5"
+                />
+                <span className="font-bold text-xs">{selectedMaistry.name} (%)</span>
+              </label>
+              <div className="flex items-center gap-1 bg-white border border-border rounded px-1.5 py-0.5">
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="100"
+                  value={maistryPctValue}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    setMaistryPctValue(isNaN(val) ? 0 : val);
+                    if (!enableMaistryPct && !isNaN(val) && val > 0) {
+                      setEnableMaistryPct(true);
+                    }
+                  }}
+                  className="w-12 text-right bg-transparent border-none p-0 text-xs font-mono font-bold focus:outline-none focus:ring-0"
+                  placeholder="%"
+                />
+                <span className="text-[11px] font-extrabold text-text-muted">%</span>
+              </div>
+              <div className="hidden sm:flex items-center gap-1">
+                {[5, 7.5, 10, 15].map(pct => (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => {
+                      setEnableMaistryPct(true);
+                      setMaistryPctValue(pct);
+                    }}
+                    className={`px-1.5 py-0.5 text-[10px] font-bold rounded transition-colors ${
+                      enableMaistryPct && Number(maistryPctValue) === pct
+                        ? 'bg-primary text-white'
+                        : 'bg-white hover:bg-surface-muted text-text-secondary border border-border'
+                    }`}
+                  >
+                    {pct}%
+                  </button>
+                ))}
+              </div>
+            </div>
 
             <label className="flex items-center gap-1.5 text-xs text-text-primary cursor-pointer select-none">
               <input
@@ -1172,7 +1303,7 @@ export function MaistrySlipPage() {
               className="text-xs gap-1 text-text-primary font-semibold"
             >
               <RotateCcw className="w-3 h-3 text-primary" />
-              Reload Logs from Site Labour
+              Reload Logs
             </Button>
           </div>
         </div>
@@ -1254,7 +1385,9 @@ export function MaistrySlipPage() {
               </div>
               <div className="py-2 px-3.5 font-bold uppercase flex items-center gap-2">
                 <span className="w-24 inline-block text-black/80 font-bold text-xs sm:text-sm">DATE :</span>
-                <span className="font-extrabold text-black font-mono text-sm sm:text-base">{endDate.split('-').reverse().join('-')}</span>
+                <span className="font-extrabold text-black font-mono text-sm sm:text-base">
+                  {(slipDate || endDate).split('-').reverse().join('-')}
+                </span>
               </div>
             </div>
 
@@ -1378,6 +1511,47 @@ export function MaistrySlipPage() {
                   ))
                 )}
 
+                {/* Subtotal & Editable Commission Rows if Maistry % is Enabled */}
+                {enableMaistryPct && Number(maistryPctValue) > 0 && (
+                  <>
+                    <tr className="border-t-2 border-black font-bold bg-black/[0.02]">
+                      <td colSpan={11} className="py-1.5 px-3 text-right uppercase tracking-wider border-r border-black font-extrabold text-xs sm:text-sm">
+                        SUBTOTAL :
+                      </td>
+                      <td className="py-1.5 px-3 text-right font-mono text-sm sm:text-base font-bold">
+                        ₹{subTotal.toLocaleString('en-IN')}
+                      </td>
+                    </tr>
+                    <tr className="border-t border-black font-bold text-xs sm:text-sm bg-black/[0.03]">
+                      <td colSpan={11} className="py-1.5 px-3 text-right uppercase tracking-wider border-r border-black font-extrabold text-xs sm:text-sm">
+                        <div className="flex items-center justify-end gap-2">
+                          <span>{selectedMaistry.name}</span>
+                          <span className="text-black/70 font-semibold">(COMMISSION):</span>
+                          <div className="inline-flex items-center gap-1 border border-black/50 rounded px-1.5 py-0.5 bg-white print:border-none print:p-0">
+                            <input
+                              type="number"
+                              step="0.5"
+                              min="0"
+                              max="100"
+                              value={maistryPctValue}
+                              onChange={(e) => {
+                                const val = parseFloat(e.target.value);
+                                setMaistryPctValue(isNaN(val) ? 0 : val);
+                              }}
+                              className="w-14 text-right bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-xs sm:text-sm font-mono font-bold"
+                            />
+                            <span className="font-bold">%</span>
+                          </div>
+                          <span>:</span>
+                        </div>
+                      </td>
+                      <td className="py-1.5 px-3 text-right font-mono text-sm sm:text-base font-bold whitespace-nowrap">
+                        ₹{maistryCommission.toLocaleString('en-IN')}
+                      </td>
+                    </tr>
+                  </>
+                )}
+
                 {/* Total Row */}
                 <tr className="border-t-2 border-black font-bold bg-black/5">
                   <td colSpan={11} className="py-2 px-3 text-right uppercase tracking-wider font-black border-r border-black text-sm sm:text-base">
@@ -1388,23 +1562,12 @@ export function MaistrySlipPage() {
                   </td>
                 </tr>
 
-                {enableMaistryPct && (
-                  <tr className="border-t border-black font-bold text-xs sm:text-sm">
-                    <td colSpan={11} className="py-1 px-3 text-right uppercase tracking-wider border-r border-black font-extrabold text-xs">
-                      {selectedMaistry.name} ({maistryPctValue}%) :
-                    </td>
-                    <td className="py-1 px-3 text-right font-mono text-sm font-bold">
-                      ₹{maistryCommission.toLocaleString('en-IN')}
-                    </td>
-                  </tr>
-                )}
-
                 {/* Amount in Words */}
                 <tr className="border-t border-black bg-black/[0.02]">
                   <td colSpan={12} className="py-2.5 px-3.5 border-t border-black">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-extrabold text-black uppercase tracking-wider text-xs sm:text-sm">AMOUNT IN WORDS :</span>
-                      <span className="font-extrabold italic text-black text-xs sm:text-sm font-mono">{numberToWords(enableMaistryPct ? grandTotal + maistryCommission : grandTotal)}</span>
+                      <span className="font-extrabold italic text-black text-xs sm:text-sm font-mono">{numberToWords(grandTotal)}</span>
                     </div>
                   </td>
                 </tr>

@@ -1,3 +1,24 @@
+
+const toYMD = (d) => {
+  if (!d) return '';
+  const dt = (d instanceof Date) ? d : new Date(d);
+  if (isNaN(dt.getTime())) return '';
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const day = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const getMondayOfWeek = (dateStr) => {
+  let d = dateStr ? new Date(dateStr) : new Date();
+  if (isNaN(d.getTime())) d = new Date();
+  const day = d.getDay();
+  const diff = (day + 6) % 7;
+  const monday = new Date(d);
+  monday.setDate(d.getDate() - diff);
+  return toYMD(monday);
+};
+
 export function numberToWords(num) {
   const amount = Math.round(Number(num) || 0);
   if (amount <= 0) return 'Rupees Zero Only';
@@ -89,7 +110,7 @@ const buildA5SlipHtml = (item) => {
   const siteName = item.site_name || savedSlip?.site_name || 'Site Name';
   const contractorName = item.contractor_name || savedSlip?.contractor_name || 'Subcontractor';
   const tradeType = item.trade_category || savedSlip?.trade_category || 'Mason / Labour';
-  const dateStr = item.date || item.created_at || new Date().toISOString().split('T')[0];
+  const dateStr = item.date || item.payment_date || item.wage_date || item.week_end || item.created_at || new Date().toISOString().split('T')[0];
   const voucherNo = item.voucher_no || item.id || 'REF-001';
 
   // Only take categories that have non-empty items to prevent blank category divider rows
@@ -125,16 +146,20 @@ const buildA5SlipHtml = (item) => {
     }
   }
 
-  // Generate 7-day date headers
+  // Generate 7-day date headers (Monday through Sunday)
   const dateLabels = [];
   try {
-    const end = new Date(dateStr);
-    for (let i = 6; i >= 0; i--) {
-      const d = new Date(end);
-      d.setDate(d.getDate() - i);
-      const day = String(d.getDate()).padStart(2, '0');
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      dateLabels.push(`${day}/${month}`);
+    const startStr = item.week_start || item.start_date || (dateStr ? getMondayOfWeek(dateStr) : '');
+    if (startStr) {
+      const parts = startStr.split('-').map(Number);
+      for (let i = 0; i < 7; i++) {
+        const cur = new Date(parts[0], parts[1] - 1, parts[2] + i);
+        const day = String(cur.getDate()).padStart(2, '0');
+        const month = String(cur.getMonth() + 1).padStart(2, '0');
+        dateLabels.push(`${day}/${month}`);
+      }
+    } else {
+      for (let i = 1; i <= 7; i++) dateLabels.push(`Day ${i}`);
     }
   } catch (e) {
     for (let i = 1; i <= 7; i++) dateLabels.push(`Day ${i}`);
@@ -223,19 +248,33 @@ const buildA5SlipHtml = (item) => {
     `;
   }
 
-  // Commission Row if applicable
+  // Commission & Subtotal Row if applicable
   let commissionHtml = '';
-  const hasCommission = item.enable_maistry_pct ?? savedSlip?.enable_maistry_pct;
+  let subtotalHtml = '';
+  const hasCommission = Boolean(item.enable_maistry_pct ?? savedSlip?.enable_maistry_pct);
   const commPct = Number(item.maistry_pct_value ?? savedSlip?.maistry_pct_value ?? 0);
+  let finalGrandTotal = grandTotal;
+
   if (hasCommission && commPct > 0) {
-    const comm = Math.round(grandTotal * (commPct / 100));
+    const commAmt = Math.round(grandTotal * (commPct / 100));
+    finalGrandTotal = grandTotal + commAmt;
+    subtotalHtml = `
+      <tr style="border-top: 2px solid #000; font-weight: bold; background: rgba(0,0,0,0.02);">
+        <td colspan="11" style="border-right: 1px solid #000; padding: 5px 12px; text-align: right; font-size: 13.5px; text-transform: uppercase; font-weight: 800; vertical-align: middle;">
+          SUBTOTAL :
+        </td>
+        <td style="padding: 5px 10px; text-align: right; font-size: 14.5px; font-weight: 800; font-family: monospace; vertical-align: middle; white-space: nowrap;">
+          ₹${Math.round(grandTotal).toLocaleString('en-IN')}
+        </td>
+      </tr>
+    `;
     commissionHtml = `
-      <tr style="border-top: 1.5px solid #000; font-size: 13.5px;">
-        <td colspan="11" style="border-right: 1px solid #000; padding: 5px 10px; text-align: right; text-transform: uppercase; font-weight: bold; vertical-align: middle;">
+      <tr style="border-top: 1px solid #000; font-weight: bold; background: rgba(0,0,0,0.03);">
+        <td colspan="11" style="border-right: 1px solid #000; padding: 5px 12px; text-align: right; font-size: 13.5px; text-transform: uppercase; font-weight: 800; vertical-align: middle;">
           ${contractorName} (${commPct}%) :
         </td>
-        <td style="padding: 5px 10px; text-align: right; font-weight: bold; font-family: monospace; vertical-align: middle; font-size: 14.5px;">
-          ₹${comm.toLocaleString('en-IN')}
+        <td style="padding: 5px 10px; text-align: right; font-size: 14.5px; font-weight: 800; font-family: monospace; vertical-align: middle; white-space: nowrap;">
+          ₹${commAmt.toLocaleString('en-IN')}
         </td>
       </tr>
     `;
@@ -285,21 +324,22 @@ const buildA5SlipHtml = (item) => {
         </thead>
         <tbody>
           ${categoriesHtml}
+          ${subtotalHtml}
+          ${commissionHtml}
           <!-- Total Row -->
           <tr style="border-top: 2px solid #000; font-weight: bold; background: rgba(0,0,0,0.05);">
             <td colspan="11" style="border-right: 1px solid #000; padding: 6px 12px; text-align: right; font-size: 14.5px; text-transform: uppercase; font-weight: 900; vertical-align: middle;">
               TOTAL AMOUNT :
             </td>
             <td style="padding: 6px 10px; text-align: right; font-size: 17px; font-weight: 900; font-family: monospace; vertical-align: middle; white-space: nowrap;">
-              ₹${Math.round(grandTotal).toLocaleString('en-IN')}
+              ₹${Math.round(finalGrandTotal).toLocaleString('en-IN')}
             </td>
           </tr>
-          ${commissionHtml}
           <!-- Amount in Words -->
           <tr style="border-top: 1px solid #000; background: rgba(0,0,0,0.02);">
             <td colspan="12" style="padding: 6px 12px; font-size: 13px; vertical-align: middle;">
               <span style="font-weight: 800; text-transform: uppercase; opacity: 0.85; margin-right: 8px;">AMOUNT IN WORDS:</span>
-              <span style="font-style: italic; font-weight: 800; font-family: monospace; font-size: 13.5px;">${numberToWords(hasCommission && commPct > 0 ? grandTotal + Math.round(grandTotal * (commPct / 100)) : grandTotal)}</span>
+              <span style="font-style: italic; font-weight: 800; font-family: monospace; font-size: 13.5px;">${numberToWords(finalGrandTotal)}</span>
             </td>
           </tr>
         </tbody>
