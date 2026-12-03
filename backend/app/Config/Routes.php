@@ -223,6 +223,12 @@ $routes->group(
 			'UserManagementController::update/$1',
 			['filter' => 'apiPermission:user.update']
 		);
+
+		$routes->post(
+			'(:num)/reset-password',
+			'UserManagementController::resetPassword/$1',
+			['filter' => 'apiPermission:user.update']
+		);
     }
 );
 

@@ -112,6 +112,7 @@ export const usersApi = {
     get: (id) => request.get(`/users/${enc(id)}`),
     create: (payload) => request.post('/users', payload),
     update: (id, payload) => request.patch(`/users/${enc(id)}`, payload),
+    resetPassword: (id, payload) => request.post(`/users/${enc(id)}/reset-password`, payload),
     delete: (id) => request.delete(`/users/${enc(id)}`),
     remove: (id) => request.delete(`/users/${enc(id)}`),
 };

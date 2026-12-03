@@ -1283,6 +1283,128 @@ class UserManagementService
     }
 
     /**
+     * Reset a user's password within the authenticated user's company.
+     *
+     * @return array<string, mixed>
+     */
+    public function resetPassword(
+        int $userId,
+        string $newPassword,
+        object $authenticatedUser,
+        bool $mustChangePassword = false
+    ): array {
+        $companyId = (int) ($authenticatedUser->company_id ?? 0);
+        $updatedBy = (int) ($authenticatedUser->id ?? 0);
+
+        if ($userId <= 0) {
+            throw new RuntimeException('A valid user ID is required.');
+        }
+
+        if ($updatedBy <= 0 || $companyId <= 0) {
+            throw new RuntimeException('The authenticated company context is invalid.');
+        }
+
+        if (strlen($newPassword) < 6) {
+            throw new RuntimeException('The new password must contain at least 6 characters.');
+        }
+
+        $existingUser = $this->db
+            ->table('users')
+            ->select(['id', 'company_id', 'email', 'deleted_at'])
+            ->where('id', $userId)
+            ->where('company_id', $companyId)
+            ->where('deleted_at', null)
+            ->get()
+            ->getRowArray();
+
+        if ($existingUser === null) {
+            throw new RuntimeException('The selected user was not found for this company.');
+        }
+
+        $passwordHash = service('passwords')->hash($newPassword);
+        $now = date('Y-m-d H:i:s');
+
+        $this->db->transBegin();
+
+        try {
+            $this->db
+                ->table('users')
+                ->where('id', $userId)
+                ->where('company_id', $companyId)
+                ->where('deleted_at', null)
+                ->update([
+                    'password_hash'         => $passwordHash,
+                    'must_change_password'  => $mustChangePassword ? 1 : 0,
+                    'password_changed_at'   => $now,
+                    'failed_login_attempts' => 0,
+                    'locked_until'          => null,
+                    'updated_by'            => $updatedBy,
+                    'updated_at'            => $now,
+                ]);
+
+            $identity = $this->db
+                ->table('auth_identities')
+                ->select('id')
+                ->where('user_id', $userId)
+                ->where('type', 'email_password')
+                ->get()
+                ->getRowArray();
+
+            if ($identity !== null) {
+                $this->db
+                    ->table('auth_identities')
+                    ->where('id', (int) $identity['id'])
+                    ->update([
+                        'secret2'     => $passwordHash,
+                        'force_reset' => $mustChangePassword ? 1 : 0,
+                        'updated_at'  => $now,
+                    ]);
+            } else {
+                $this->db
+                    ->table('auth_identities')
+                    ->insert([
+                        'user_id'      => $userId,
+                        'type'         => 'email_password',
+                        'name'         => null,
+                        'secret'       => (string) ($existingUser['email'] ?? ''),
+                        'secret2'      => $passwordHash,
+                        'expires'      => null,
+                        'extra'        => null,
+                        'force_reset'  => $mustChangePassword ? 1 : 0,
+                        'last_used_at' => null,
+                        'created_at'   => $now,
+                        'updated_at'   => $now,
+                    ]);
+            }
+
+            if ($this->db->transStatus() === false) {
+                throw new RuntimeException('The password reset transaction could not be completed.');
+            }
+
+            $this->db->transCommit();
+
+            return $this->getCreatedUser($userId, $companyId);
+        } catch (Throwable $exception) {
+            $this->db->transRollback();
+
+            if ($exception instanceof RuntimeException) {
+                throw $exception;
+            }
+
+            log_message(
+                'error',
+                'Unexpected password reset error for user {userId}: {message}',
+                [
+                    'userId'  => $userId,
+                    'message' => $exception->getMessage(),
+                ]
+            );
+
+            throw new RuntimeException('The user password could not be reset.', 0, $exception);
+        }
+    }
+
+    /**
      * Check the common is_active column.
      *
      * @param array<string, mixed> $record

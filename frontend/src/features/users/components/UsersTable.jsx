@@ -10,6 +10,7 @@ import {
   Trash2, 
   Crown,
   Lock,
+  KeyRound,
   User
 } from 'lucide-react';
 import { Button } from '../../../components/ui/Button';
@@ -19,6 +20,7 @@ import { Pagination } from '../../../components/composite/Pagination';
 import { usersApi } from '../../../api/apiservice';
 import { UserDetailModal } from './UserDetailModal';
 import { UserFormModal } from './UserFormModal';
+import { ResetPasswordModal } from './ResetPasswordModal';
 import { toast } from '../../../components/composite/Toast';
 
 function extractUsersList(response) {
@@ -48,6 +50,7 @@ export function UsersTable({
   const [loading, setLoading] = useState(true);
   const [selectedUser, setSelectedUser] = useState(null);
   const [editingUser, setEditingUser] = useState(null);
+  const [resetPasswordUser, setResetPasswordUser] = useState(null);
   const [openMenuId, setOpenMenuId] = useState(null);
 
   const menuRef = useRef(null);
@@ -242,6 +245,17 @@ export function UsersTable({
                           <Edit className="w-3.5 h-3.5 text-text-secondary hover:text-primary" />
                         </Button>
 
+                        {/* Reset Password Button */}
+                        <Button 
+                          variant="ghost" 
+                          size="sm" 
+                          onClick={() => setResetPasswordUser(userObj)}
+                          className="h-6 w-6 p-0" 
+                          title="Reset Password"
+                        >
+                          <KeyRound className="w-3.5 h-3.5 text-text-secondary hover:text-amber-600" />
+                        </Button>
+
                         {/* Three Dots More Actions Menu */}
                         <div className="relative">
                           <Button 
@@ -283,6 +297,17 @@ export function UsersTable({
                               >
                                 <Edit className="w-3.5 h-3.5 text-text-secondary" />
                                 <span>Edit User</span>
+                              </button>
+
+                              <button
+                                onClick={() => {
+                                  setResetPasswordUser(userObj);
+                                  setOpenMenuId(null);
+                                }}
+                                className="w-full text-left px-2.5 py-1.5 rounded-xs hover:bg-surface-muted flex items-center gap-2 text-text-primary"
+                              >
+                                <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+                                <span>Reset Password</span>
                               </button>
 
                               <button
@@ -333,6 +358,16 @@ export function UsersTable({
             setIsAddOpen(false);
           }}
           onSaveSuccess={fetchUsers}
+        />
+      )}
+
+      {/* Reset Password Modal */}
+      {resetPasswordUser && (
+        <ResetPasswordModal
+          isOpen={Boolean(resetPasswordUser)}
+          user={resetPasswordUser}
+          onClose={() => setResetPasswordUser(null)}
+          onSuccess={fetchUsers}
         />
       )}
     </>

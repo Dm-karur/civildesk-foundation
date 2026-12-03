@@ -160,6 +160,100 @@ class UserManagementController extends ResourceController
         }
     }
 
+    /**
+     * POST /api/users/{id}/reset-password
+     */
+    public function resetPassword($id = null): ResponseInterface
+    {
+        $authenticatedUser = auth()->user();
+
+        if ($authenticatedUser === null) {
+            return $this->failUnauthorizedResponse();
+        }
+
+        $authenticatedUserId = (int) ($authenticatedUser->id ?? 0);
+        $companyId           = (int) ($authenticatedUser->company_id ?? 0);
+        $userId              = filter_var($id, FILTER_VALIDATE_INT);
+
+        if ($authenticatedUserId < 1 || $companyId < 1) {
+            return $this->failUnauthorizedResponse();
+        }
+
+        if ($userId === false || $userId < 1) {
+            return $this->respond([
+                'status'  => 'error',
+                'message' => 'A valid user ID is required.',
+            ], ResponseInterface::HTTP_BAD_REQUEST);
+        }
+
+        $payload = $this->request->getJSON(true);
+
+        if (! is_array($payload)) {
+            return $this->respond([
+                'status'  => 'error',
+                'message' => 'The request body must contain valid JSON.',
+            ], ResponseInterface::HTTP_BAD_REQUEST);
+        }
+
+        $newPassword = (string) ($payload['new_password'] ?? $payload['password'] ?? '');
+        $confirmPassword = $payload['confirm_password'] ?? null;
+        $mustChangePassword = filter_var(
+            $payload['must_change_password'] ?? false,
+            FILTER_VALIDATE_BOOLEAN
+        );
+
+        if ($newPassword === '') {
+            return $this->respond([
+                'status'  => 'error',
+                'message' => 'New password is required.',
+            ], ResponseInterface::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        if ($confirmPassword !== null && $newPassword !== (string) $confirmPassword) {
+            return $this->respond([
+                'status'  => 'error',
+                'message' => 'Password confirmation does not match.',
+            ], ResponseInterface::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        try {
+            $user = $this->userManagementService->resetPassword(
+                (int) $userId,
+                $newPassword,
+                $authenticatedUser,
+                $mustChangePassword
+            );
+
+            return $this->respond([
+                'success' => true,
+                'status'  => 'success',
+                'message' => 'Password reset successfully.',
+                'data'    => [
+                    'user' => $user,
+                ],
+            ], ResponseInterface::HTTP_OK);
+        } catch (RuntimeException $exception) {
+            return $this->respond([
+                'status'  => 'error',
+                'message' => $exception->getMessage(),
+            ], ResponseInterface::HTTP_UNPROCESSABLE_ENTITY);
+        } catch (Throwable $exception) {
+            log_message(
+                'error',
+                'User password reset API failed for user {userId}: {message}',
+                [
+                    'userId'  => (int) $userId,
+                    'message' => $exception->getMessage(),
+                ]
+            );
+
+            return $this->respond([
+                'status'  => 'error',
+                'message' => 'The password could not be reset.',
+            ], ResponseInterface::HTTP_INTERNAL_SERVER_ERROR);
+        }
+    }
+
     private function failUnauthorizedResponse(): ResponseInterface
     {
         return $this->respond([
