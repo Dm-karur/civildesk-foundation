@@ -25,6 +25,7 @@ import { toast } from '../../../components/composite/Toast';
 import { projectsApi, subcontractsApi, dailyWagesApi, sitesApi } from '../../../api/apiservice';
 import { useAuth } from '../../auth/context/AuthContext';
 import { generateAndDownloadA5SlipFromItem, printA5SlipFromItem } from '../utils/a5SlipExportUtils';
+import { generateSubcontractorAnalyticsPdf } from '../../reports/utils/subcontractPdfReportUtils';
 
 const LOCAL_STORAGE_KEY = 'mock_subcontractor_weekly_payments';
 
@@ -921,6 +922,34 @@ export function SubcontractorWeeklyPaymentsPage() {
     window.print();
   };
 
+  const handleDownloadAnalyticsPdf = async () => {
+    if (!filteredPayments || filteredPayments.length === 0) {
+      toast.info('No weekly payment records match the current filters.');
+      return;
+    }
+    toast.info('Generating complete A4 Subcontractor Analytics PDF...');
+    try {
+      const conObj = contractors.find((c) => String(c.id) === String(selectedContractorId));
+      const siteObj = sites.find((s) => String(s.id) === String(selectedSiteId));
+      const dates = filteredPayments
+        .map((p) => p.week_start || p.wage_date)
+        .filter(Boolean)
+        .sort();
+      await generateSubcontractorAnalyticsPdf({
+        rows: filteredPayments,
+        fromDate: dates[0] || '',
+        toDate: dates[dates.length - 1] || '',
+        subcontractorLabel: conObj ? (conObj.contractor_name || conObj.name) : 'All Subcontractors',
+        siteLabel: siteObj ? (siteObj.site_name || siteObj.name) : 'All Sites / Projects',
+        filename: `Subcontractor_Weekly_Analytics_Report.pdf`,
+      });
+      toast.success('A4 Subcontractor Analytics PDF downloaded!');
+    } catch (err) {
+      console.error(err);
+      toast.error('Failed to generate A4 Analytics PDF.');
+    }
+  };
+
   return (
     <PageContainer>
       <PageHeader
@@ -941,6 +970,16 @@ export function SubcontractorWeeklyPaymentsPage() {
             >
               <Download className="w-4 h-4 text-emerald-600" />
               Download Summary
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleDownloadAnalyticsPdf}
+              className="gap-1.5 cursor-pointer border-indigo-300 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 font-semibold"
+              title="Download A4 Complete Subcontractor Report with Analytics Graphs"
+            >
+              <FileText className="w-4 h-4 text-indigo-600" />
+              A4 Analytics PDF
             </Button>
             <Button
               variant="outline"

@@ -1,8 +1,12 @@
 import { useState, useEffect, useMemo } from 'react';
 import {
-  BarChart3, IndianRupee, CheckCircle2, Users, FileText,
-  Search, Filter, Eye, Building, Printer, Download, Sparkles, ShieldCheck
+  IndianRupee, Users, FileText, Calendar, Printer, Download,
+  TrendingUp, Layers, Building2
 } from 'lucide-react';
+import {
+  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip,
+  CartesianGrid, PieChart, Pie, Cell
+} from 'recharts';
 import { PageHeader } from '../../../components/layout/PageHeader';
 import { PageContainer } from '../../../components/layout/PageContainer';
 import { DataTableContainer } from '../../../components/composite/DataTableContainer';
@@ -12,93 +16,172 @@ import { KpiCard } from '../../../components/composite/KpiCard';
 import { Badge } from '../../../components/ui/Badge';
 import { Button } from '../../../components/ui/Button';
 import { Select } from '../../../components/ui/Select';
+import { Input } from '../../../components/ui/Input';
 import { toast } from '../../../components/composite/Toast';
-import { projectsApi, reportsApi } from '../../../api/apiservice';
-import { useAuth } from '../../auth/context/AuthContext';
+import { dailyWagesApi, subcontractsApi, sitesApi } from '../../../api/apiservice';
+import { generateSubcontractorAnalyticsPdf } from '../utils/subcontractPdfReportUtils';
 
+const CHART_COLORS = ['#059669', '#2563eb', '#7c3aed', '#d97706', '#e11d48', '#0891b2'];
 
+const toYMD = (d) => {
+  const dt = d instanceof Date ? d : new Date(d);
+  if (isNaN(dt.getTime())) return '';
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+};
 
 export function SubcontractReportPage() {
-  const { hasPermission } = useAuth();
-  const [projects, setProjects] = useState([]);
-  const [reportData, setReportData] = useState([]);
+  const [sites, setSites] = useState([]);
+  const [contractors, setContractors] = useState([]);
+  const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
-  // Filters
-  const [selectedProjectId, setSelectedProjectId] = useState('all');
+  // Filters: Date-based + Subcontractor + Site
+  const [fromDate, setFromDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 30);
+    return toYMD(d);
+  });
+  const [toDate, setToDate] = useState(() => toYMD(new Date()));
+  const [selectedSubcontractorId, setSelectedSubcontractorId] = useState('all');
+  const [selectedSiteId, setSelectedSiteId] = useState('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const perPage = 10;
 
-  // Load Projects & API Data safely
+  // Load Sites & Subcontractors once
   useEffect(() => {
-    setLoading(true);
     Promise.all([
-      projectsApi.list().catch(() => ({ data: [] })),
-      reportsApi?.subcontracts ? reportsApi.subcontracts().catch(() => ({ data: [] })) : Promise.resolve({ data: [] })
-    ]).then(([projRes, repRes]) => {
-      const pList = projRes?.data?.projects ?? projRes?.projects ?? (Array.isArray(projRes?.data) ? projRes.data : []);
-      setProjects(Array.isArray(pList) ? pList : []);
-      const rList = repRes?.data?.subcontract_report ?? repRes?.data?.data ?? [];
-      if (Array.isArray(rList)) {
-        const normalized = rList.map((r, idx) => ({
-          id: r.id || idx + 1,
-          project_id: r.project_id || 1,
-          project_name: r.project_name || 'Civil Project',
-          work_order_no: r.work_order_no || 'WO-00',
-          total_wo_value: Number(r.total_order_value || 0),
-          certified_amount: Number(r.certified_amount || 0),
-          paid_amount: Number(r.paid_amount || 0),
-          balance_payable: Math.max(0, Number(r.total_order_value || 0) - Number(r.paid_amount || 0)),
-          progress_pct: Math.min(100, Math.round((Number(r.certified_amount || 0) / (Number(r.total_order_value || 1))) * 100)),
-          status_name: r.status_name || 'Draft',
-        }));
-        setReportData(normalized);
-      }
-    }).catch(() => {}).finally(() => setLoading(false));
+      sitesApi.list().catch(() => ({ data: [] })),
+      subcontractsApi.contractors.list().catch(() => ({ data: [] })),
+    ]).then(([siteRes, conRes]) => {
+      const sList = siteRes?.data?.sites ?? siteRes?.sites ?? (Array.isArray(siteRes?.data) ? siteRes.data : []);
+      const cList = conRes?.data?.subcontractors ?? conRes?.data?.data ?? (Array.isArray(conRes?.data) ? conRes.data : []);
+      setSites(Array.isArray(sList) ? sList : []);
+      setContractors(Array.isArray(cList) ? cList : []);
+    });
   }, []);
 
-  const handlePrint = () => {
-    window.print();
-  };
+  // Fetch Date-Based Subcontractor Wage Registers whenever date/site/contractor filters change
+  useEffect(() => {
+    setLoading(true);
+    const params = {};
+    if (fromDate) params.from_date = fromDate;
+    if (toDate) params.to_date = toDate;
+    if (selectedSiteId !== 'all') params.site_id = selectedSiteId;
+    if (selectedSubcontractorId !== 'all') params.subcontractor_id = selectedSubcontractorId;
 
-  const handleExport = () => {
-    toast.success('Exporting Subcontractor Analytics Report to Excel...');
-  };
+    dailyWagesApi
+      .list(params)
+      .then((res) => {
+        const list = res?.data?.registers ?? res?.data?.daily_wages ?? (Array.isArray(res?.data) ? res.data : []);
+        const normalized = (Array.isArray(list) ? list : []).map((r, idx) => ({
+          id: r.id || idx + 1,
+          date: r.wage_date || r.week_start || '',
+          voucher_no: r.voucher_no || r.register_no || `DWR-${String(r.id || idx + 1).padStart(5, '0')}`,
+          contractor_id: String(r.subcontractor_id || r.contractor_id || ''),
+          contractor_name: r.contractor_name || r.subcontractor_name || 'Subcontractor',
+          trade_category: r.trade_category || r.contractor_type_name || 'General',
+          site_id: String(r.site_id || ''),
+          site_name: r.site_name || r.project_name || 'Site',
+          project_name: r.project_name || '',
+          mandays: Number(r.total_mandays || 0),
+          amount: Number(r.total_amount || r.gross_amount || r.net_payable || 0),
+          status: r.status || 'SUBMITTED',
+        }));
+        setRows(normalized);
+        setPage(1);
+      })
+      .catch(() => {
+        setRows([]);
+      })
+      .finally(() => setLoading(false));
+  }, [fromDate, toDate, selectedSiteId, selectedSubcontractorId]);
 
-  // Filtered List
   const filtered = useMemo(() => {
-    return reportData.filter(r => {
-      if (selectedProjectId !== 'all' && String(r.project_id) !== String(selectedProjectId)) return false;
+    return rows.filter((r) => {
       if (search) {
         const s = search.toLowerCase();
-        const wo = String(r.work_order_no || '').toLowerCase();
-        const proj = String(r.project_name || '').toLowerCase();
-        if (!wo.includes(s) && !proj.includes(s)) return false;
+        const hay = `${r.voucher_no} ${r.contractor_name} ${r.trade_category} ${r.site_name} ${r.project_name}`.toLowerCase();
+        if (!hay.includes(s)) return false;
       }
       return true;
     });
-  }, [reportData, selectedProjectId, search]);
+  }, [rows, search]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
   const paged = filtered.slice((page - 1) * perPage, page * perPage);
 
-  // Metrics
-  const totalContractedVal = useMemo(() => reportData.reduce((acc, r) => acc + Number(r.total_wo_value || 0), 0), [reportData]);
-  const totalBilledVal = useMemo(() => reportData.reduce((acc, r) => acc + Number(r.certified_amount || 0), 0), [reportData]);
-  const totalPaidVal = useMemo(() => reportData.reduce((acc, r) => acc + Number(r.paid_amount || 0), 0), [reportData]);
-  const totalBalanceVal = useMemo(() => reportData.reduce((acc, r) => acc + Number(r.balance_payable || 0), 0), [reportData]);
+  // KPI & Chart aggregations
+  const { totalAmount, totalMandays, avgPerEntry, subChartData, tradeChartData } = useMemo(() => {
+    let amtSum = 0;
+    let mdSum = 0;
+    const subMap = new Map();
+    const tradeMap = new Map();
+
+    filtered.forEach((r) => {
+      amtSum += r.amount;
+      mdSum += r.mandays;
+      subMap.set(r.contractor_name, (subMap.get(r.contractor_name) || 0) + r.amount);
+      tradeMap.set(r.trade_category, (tradeMap.get(r.trade_category) || 0) + r.amount);
+    });
+
+    const subArr = Array.from(subMap.entries())
+      .map(([name, amount]) => ({ name, amount }))
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 8);
+
+    const tradeArr = Array.from(tradeMap.entries())
+      .map(([name, value]) => ({ name, value }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 6);
+
+    return {
+      totalAmount: amtSum,
+      totalMandays: mdSum,
+      avgPerEntry: filtered.length > 0 ? amtSum / filtered.length : 0,
+      subChartData: subArr,
+      tradeChartData: tradeArr,
+    };
+  }, [filtered]);
+
+  const handleDownloadPdf = async () => {
+    if (filtered.length === 0) {
+      toast.info('No records in the selected date range to generate PDF.');
+      return;
+    }
+    setExportingPdf(true);
+    toast.info('Generating complete A4 Subcontractor Analytics PDF...');
+    try {
+      const subObj = contractors.find((c) => String(c.id) === String(selectedSubcontractorId));
+      const siteObj = sites.find((s) => String(s.id) === String(selectedSiteId));
+      await generateSubcontractorAnalyticsPdf({
+        rows: filtered,
+        fromDate,
+        toDate,
+        subcontractorLabel: subObj ? subObj.contractor_name : 'All Subcontractors',
+        siteLabel: siteObj ? siteObj.site_name : 'All Sites / Projects',
+        filename: `Subcontractor_Report_${fromDate || 'all'}_to_${toDate || 'all'}.pdf`,
+      });
+      toast.success('A4 Subcontractor Analytics PDF downloaded!');
+    } catch (err) {
+      console.error(err);
+      toast.error('Failed to generate PDF report.');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   const breadcrumbs = [
     { label: 'Dashboard', href: '/dashboard' },
     { label: 'Reports & Analytics', href: '/reports/subcontracts' },
-    { label: 'Subcontract Analytics Report' }
+    { label: 'Subcontractor Date-Based Report' }
   ];
 
   return (
     <PageContainer>
       <PageHeader
-        title="Subcontract Financial & Physical Progress Report"
+        title="Subcontractor Date-Based Report & Analytics"
         breadcrumbs={breadcrumbs}
       />
 
@@ -106,191 +189,121 @@ export function SubcontractReportPage() {
         {/* KPI Summary Ribbon */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
           <KpiCard
-            label="Total Awarded Work Orders"
-            value={`₹${(totalContractedVal / 100000).toFixed(2)}L`}
-            status="primary"
-            icon={<IndianRupee className="w-4 h-4" />}
-          />
-          <KpiCard
-            label="Cumulative Certified Work"
-            value={`₹${(totalBilledVal / 100000).toFixed(2)}L`}
+            label="Total Subcontractor Payout"
+            value={`₹${Math.round(totalAmount).toLocaleString('en-IN')}`}
             status="success"
-            icon={<CheckCircle2 className="w-4 h-4 text-emerald-500" />}
+            icon={<IndianRupee className="w-4 h-4 text-emerald-500" />}
           />
           <KpiCard
-            label="Disbursed Settlements"
-            value={`₹${(totalPaidVal / 100000).toFixed(2)}L`}
+            label="Total Mandays / Qty"
+            value={totalMandays.toFixed(1)}
+            status="primary"
+            icon={<Users className="w-4 h-4" />}
+          />
+          <KpiCard
+            label="Total Wage Entries"
+            value={filtered.length}
             status="neutral"
-            icon={<Users className="w-4 h-4 text-sky-500" />}
+            icon={<FileText className="w-4 h-4 text-sky-500" />}
           />
           <KpiCard
-            label="Outstanding Balance"
-            value={`₹${(totalBalanceVal / 100000).toFixed(2)}L`}
+            label="Avg. Cost Per Entry"
+            value={`₹${Math.round(avgPerEntry).toLocaleString('en-IN')}`}
             status="warning"
-            icon={<ShieldCheck className="w-4 h-4 text-amber-500" />}
+            icon={<TrendingUp className="w-4 h-4 text-amber-500" />}
           />
         </div>
 
-        {/* Filter and Search Bar */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 bg-surface border border-border rounded-lg p-2.5 sm:p-3 shadow-xs">
-          <div className="flex flex-wrap items-center gap-2 flex-1">
-            <div className="w-full sm:w-48">
-              <Select
-                options={[
-                  { value: 'all', label: 'All Projects' },
-                  ...projects.map(p => ({ value: String(p.id), label: `${p.project_code} - ${p.project_name}` }))
-                ]}
-                value={selectedProjectId}
-                onChange={setSelectedProjectId}
-                className="text-xs h-8"
+        {/* Date-Based Filter & PDF Export Bar */}
+        <div className="bg-surface border border-border rounded-lg p-3 shadow-xs flex flex-col gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end">
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-text-muted mb-1">From Date</label>
+              <Input
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="h-8 text-xs w-full"
               />
             </div>
-
-            <div className="w-full sm:w-56">
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-text-muted mb-1">To Date</label>
+              <Input
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="h-8 text-xs w-full"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-text-muted mb-1">Subcontractor</label>
+              <Select
+                value={selectedSubcontractorId}
+                onChange={(e) => setSelectedSubcontractorId(e.target.value)}
+                className="h-8 text-xs w-full"
+              >
+                <option value="all">All Subcontractors</option>
+                {contractors.map((c) => (
+                  <option key={c.id} value={c.id}>{c.contractor_name}</option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-text-muted mb-1">Site</label>
+              <Select
+                value={selectedSiteId}
+                onChange={(e) => setSelectedSiteId(e.target.value)}
+                className="h-8 text-xs w-full"
+              >
+                <option value="all">All Sites</option>
+                {sites.map((s) => (
+                  <option key={s.id} value={s.id}>{s.site_name || s.name}</option>
+                ))}
+              </Select>
+            </div>
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-text-muted mb-1">Search</label>
               <SearchField
-                placeholder="Search contractor, trade, project..."
+                placeholder="Search voucher, trade..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
           </div>
 
-          <div className="flex items-center gap-2 justify-end">
-            <Button
-              variant="outline"
-              size="sm"
-              leftIcon={<Printer className="w-3.5 h-3.5" />}
-              onClick={handlePrint}
-              className="text-xs h-8 shadow-xs"
-              title="Print Report"
-            >
-              Print Report
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              leftIcon={<Download className="w-3.5 h-3.5" />}
-              onClick={handleExport}
-              className="text-xs h-8 shadow-xs"
-            >
-              Export Excel
-            </Button>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/70">
+            <div className="flex items-center gap-1.5 text-[11px] text-text-muted">
+              <Calendar className="w-3.5 h-3.5 text-primary" />
+              <span>Showing <strong>{filtered.length}</strong> entries</span>
+              {fromDate || toDate ? <span>({fromDate || '...'} to {toDate || '...'})</span> : null}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={<Printer className="w-3.5 h-3.5" />}
+                onClick={() => window.print()}
+                className="text-xs h-8"
+              >
+                Print
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                leftIcon={<Download className="w-3.5 h-3.5" />}
+                onClick={handleDownloadPdf}
+                disabled={exportingPdf}
+                className="text-xs h-8 font-semibold shadow-xs"
+              >
+                {exportingPdf ? 'Generating A4 PDF...' : 'Download A4 PDF Report'}
+              </Button>
+            </div>
           </div>
         </div>
 
-        {/* Desktop & Tablet Table (No horizontal scroll, 100% fluid) */}
-        <div className="hidden sm:block">
-          <DataTableContainer
-            pagination={
-              <Pagination
-                currentPage={page}
-                totalPages={totalPages}
-                totalItems={filtered.length}
-                itemsPerPage={perPage}
-                onPageChange={setPage}
-                onItemsPerPageChange={() => {}}
-              />
-            }
-          >
-            <table className="w-full text-left text-[12px] table-auto">
-              <thead className="bg-surface-muted text-text-secondary text-[11px] uppercase font-semibold border-b border-border tracking-wider">
-                <tr>
-                  <th className="px-3 py-2 w-10 text-center">#</th>
-                  <th className="px-3 py-2">Work Order No</th>
-                  <th className="px-3 py-2">Project Name</th>
-                  <th className="px-3 py-2 text-right w-28">Order Value</th>
-                  <th className="px-3 py-2 text-right w-28">Certified</th>
-                  <th className="px-3 py-2 text-right w-28">Paid</th>
-                  <th className="px-3 py-2 text-right w-28 font-bold">Balance</th>
-                  <th className="px-3 py-2 text-center w-24">Progress %</th>
-                  <th className="px-3 py-2 text-center w-24">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {loading ? (
-                  <tr>
-                    <td colSpan="9" className="text-center py-8 text-text-muted text-[12px]">
-                      Loading subcontract analytics...
-                    </td>
-                  </tr>
-                ) : paged.length === 0 ? (
-                  <tr>
-                    <td colSpan="9" className="text-center py-8 text-text-muted text-[12px]">
-                      No report records found.
-                    </td>
-                  </tr>
-                ) : (
-                  paged.map((r, idx) => (
-                    <tr key={r.id || idx} className="hover:bg-surface-muted/30 transition-colors group">
-                      <td className="px-3 py-2 text-center font-medium text-text-primary text-[11px]">
-                        {(page - 1) * perPage + idx + 1}
-                      </td>
-                      <td className="px-3 py-2 font-semibold text-text-primary text-[12px]">
-                        {r.work_order_no}
-                      </td>
-                      <td className="px-3 py-2 text-text-secondary">
-                        {r.project_name}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono text-[11px] text-text-primary">
-                        ₹{r.total_wo_value.toLocaleString('en-IN')}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono text-[11px] text-emerald-600 font-medium">
-                        ₹{r.certified_amount.toLocaleString('en-IN')}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono text-[11px] text-text-primary">
-                        ₹{r.paid_amount.toLocaleString('en-IN')}
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono font-bold text-text-primary text-[11px]">
-                        ₹{r.balance_payable.toLocaleString('en-IN')}
-                      </td>
-                      <td className="px-3 py-2 text-center font-mono font-bold text-emerald-600 text-[11px]">
-                        {r.progress_pct}%
-                      </td>
-                      <td className="px-3 py-2 text-center">
-                        <Badge variant={r.status_name === 'Active' ? 'success' : 'neutral'} className="text-[10px]">
-                          {r.status_name}
-                        </Badge>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </DataTableContainer>
-        </div>
-
-        {/* Mobile View - Cards List for Phones (< sm) */}
-        <div className="block sm:hidden space-y-3">
-          {paged.map((r, idx) => (
-            <div key={r.id || idx} className="bg-surface border border-border rounded-lg p-3.5 shadow-xs space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <h4 className="font-semibold text-text-primary text-[13px] leading-snug">{r.work_order_no}</h4>
-                  <span className="text-[11px] text-text-muted">{r.project_name}</span>
-                </div>
-                <Badge
-                  variant="success"
-                  className="text-[8px] font-bold uppercase tracking-wider h-4 px-1.5 inline-flex items-center leading-none shrink-0"
-                >
-                  {r.progress_pct}% Done
-                </Badge>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-border/60">
-                <div>
-                  <span className="text-[10px] uppercase font-bold text-text-muted block">Order Value</span>
-                  <span className="font-mono font-bold text-text-primary text-[11px]">₹{r.total_wo_value.toLocaleString('en-IN')}</span>
-                </div>
-                <div className="text-right">
-                  <span className="text-[10px] uppercase font-bold text-text-muted block">Paid to Date</span>
-                  <span className="font-mono font-bold text-emerald-600 text-[11px]">₹{r.paid_amount.toLocaleString('en-IN')}</span>
-                </div>
-              </div>
-            </div>
-          ))}
-
-          {/* Mobile Pagination */}
-          <div className="pt-2">
+        {/* Ledger Table */}
+        <DataTableContainer
+          pagination={
             <Pagination
               currentPage={page}
               totalPages={totalPages}
@@ -299,8 +312,111 @@ export function SubcontractReportPage() {
               onPageChange={setPage}
               onItemsPerPageChange={() => {}}
             />
+          }
+        >
+          <table className="w-full text-left text-[12px] table-auto">
+            <thead className="bg-surface-muted text-text-secondary text-[11px] uppercase font-semibold border-b border-border tracking-wider">
+              <tr>
+                <th className="px-3 py-2 w-10 text-center">#</th>
+                <th className="px-3 py-2">Date</th>
+                <th className="px-3 py-2">Ref No</th>
+                <th className="px-3 py-2">Subcontractor</th>
+                <th className="px-3 py-2">Trade</th>
+                <th className="px-3 py-2">Site</th>
+                <th className="px-3 py-2 text-center">Mandays</th>
+                <th className="px-3 py-2 text-right">Amount</th>
+                <th className="px-3 py-2 text-center">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {loading ? (
+                <tr>
+                  <td colSpan="9" className="text-center py-8 text-text-muted text-[12px]">
+                    Loading date-based subcontractor report...
+                  </td>
+                </tr>
+              ) : paged.length === 0 ? (
+                <tr>
+                  <td colSpan="9" className="text-center py-8 text-text-muted text-[12px]">
+                    No records found for this date range.
+                  </td>
+                </tr>
+              ) : (
+                paged.map((r, idx) => (
+                  <tr key={r.id || idx} className="hover:bg-surface-muted/30 transition-colors">
+                    <td className="px-3 py-2 text-center text-[11px] text-text-secondary">{(page - 1) * perPage + idx + 1}</td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-text-primary whitespace-nowrap">{r.date}</td>
+                    <td className="px-3 py-2 font-mono font-semibold text-[11px] text-primary">{r.voucher_no}</td>
+                    <td className="px-3 py-2 font-semibold text-text-primary">{r.contractor_name}</td>
+                    <td className="px-3 py-2 text-text-secondary text-[11px]">{r.trade_category}</td>
+                    <td className="px-3 py-2 text-text-secondary text-[11px]">{r.site_name}</td>
+                    <td className="px-3 py-2 text-center font-mono font-bold text-[11px]">{r.mandays.toFixed(1)}</td>
+                    <td className="px-3 py-2 text-right font-mono font-bold text-text-primary">₹{Math.round(r.amount).toLocaleString('en-IN')}</td>
+                    <td className="px-3 py-2 text-center">
+                      <Badge variant="success" className="text-[10px]">{r.status}</Badge>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </DataTableContainer>
+
+        {/* Live Analytics & Graphs Preview (Mirrors Last Page of PDF) */}
+        {filtered.length > 0 && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="bg-surface border border-border rounded-lg p-4 shadow-xs">
+              <div className="flex items-center gap-2 mb-3">
+                <Building2 className="w-4 h-4 text-primary" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-text-primary">
+                  Subcontractor-Wise Spend
+                </h3>
+              </div>
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={subChartData} margin={{ top: 8, right: 12, left: 0, bottom: 20 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                    <XAxis dataKey="name" tick={{ fontSize: 10 }} interval={0} angle={-15} textAnchor="end" />
+                    <YAxis tick={{ fontSize: 10 }} />
+                    <Tooltip formatter={(val) => `₹${Math.round(val).toLocaleString('en-IN')}`} />
+                    <Bar dataKey="amount" fill="#059669" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            <div className="bg-surface border border-border rounded-lg p-4 shadow-xs">
+              <div className="flex items-center gap-2 mb-3">
+                <Layers className="w-4 h-4 text-indigo-600" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-text-primary">
+                  Trade / Category Distribution
+                </h3>
+              </div>
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={tradeChartData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={50}
+                      outerRadius={85}
+                      paddingAngle={3}
+                      label={({ name, percent }) => `${name} (${(percent * 100).toFixed(0)}%)`}
+                    >
+                      {tradeChartData.map((_, idx) => (
+                        <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
+                      ))}
+                    </Pie>
+                    <Tooltip formatter={(val) => `₹${Math.round(val).toLocaleString('en-IN')}`} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </PageContainer>
   );
