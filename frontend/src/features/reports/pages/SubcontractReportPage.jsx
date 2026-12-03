@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import {
   IndianRupee, Users, FileText, Calendar, Printer, Download,
-  TrendingUp, Layers, Building2
+  TrendingUp, Layers, Building2, Eye
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip,
@@ -19,7 +19,12 @@ import { Select } from '../../../components/ui/Select';
 import { Input } from '../../../components/ui/Input';
 import { toast } from '../../../components/composite/Toast';
 import { dailyWagesApi, subcontractsApi, sitesApi } from '../../../api/apiservice';
-import { generateSubcontractorAnalyticsPdf } from '../utils/subcontractPdfReportUtils';
+import { Modal } from '../../../components/ui/Modal';
+import {
+  generateSubcontractorAnalyticsPdf,
+  buildSubcontractorEnterpriseHtml,
+  printSubcontractorAnalyticsPdf
+} from '../utils/subcontractPdfReportUtils';
 
 const CHART_COLORS = ['#059669', '#2563eb', '#7c3aed', '#d97706', '#e11d48', '#0891b2'];
 
@@ -35,6 +40,7 @@ export function SubcontractReportPage() {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
   // Filters: Date-based + Subcontractor + Site
   const [fromDate, setFromDate] = useState(() => {
@@ -145,30 +151,51 @@ export function SubcontractReportPage() {
     };
   }, [filtered]);
 
+  const getReportOptions = () => {
+    const subObj = contractors.find((c) => String(c.id) === String(selectedSubcontractorId));
+    const siteObj = sites.find((s) => String(s.id) === String(selectedSiteId));
+    return {
+      rows: filtered,
+      fromDate,
+      toDate,
+      subcontractorLabel: subObj ? subObj.contractor_name : 'All Subcontractors',
+      siteLabel: siteObj ? (siteObj.site_name || siteObj.name) : 'All Sites / Projects',
+      filename: `Subcontractor_Report_${fromDate || 'all'}_to_${toDate || 'all'}.pdf`,
+    };
+  };
+
+  const previewHtml = useMemo(() => {
+    if (!isPreviewOpen) return '';
+    return buildSubcontractorEnterpriseHtml(getReportOptions());
+  }, [isPreviewOpen, filtered, fromDate, toDate, selectedSubcontractorId, selectedSiteId, contractors, sites]);
+
   const handleDownloadPdf = async () => {
     if (filtered.length === 0) {
       toast.info('No records in the selected date range to generate PDF.');
       return;
     }
     setExportingPdf(true);
-    toast.info('Generating complete A4 Subcontractor Analytics PDF...');
+    toast.info('Generating Enterprise A4 Subcontractor PDF...');
     try {
-      const subObj = contractors.find((c) => String(c.id) === String(selectedSubcontractorId));
-      const siteObj = sites.find((s) => String(s.id) === String(selectedSiteId));
-      await generateSubcontractorAnalyticsPdf({
-        rows: filtered,
-        fromDate,
-        toDate,
-        subcontractorLabel: subObj ? subObj.contractor_name : 'All Subcontractors',
-        siteLabel: siteObj ? siteObj.site_name : 'All Sites / Projects',
-        filename: `Subcontractor_Report_${fromDate || 'all'}_to_${toDate || 'all'}.pdf`,
-      });
-      toast.success('A4 Subcontractor Analytics PDF downloaded!');
+      await generateSubcontractorAnalyticsPdf(getReportOptions());
+      toast.success('Enterprise A4 Subcontractor PDF downloaded!');
     } catch (err) {
       console.error(err);
       toast.error('Failed to generate PDF report.');
     } finally {
       setExportingPdf(false);
+    }
+  };
+
+  const handlePrintEnterprise = () => {
+    if (filtered.length === 0) {
+      toast.info('No records in the selected date range to print.');
+      return;
+    }
+    try {
+      printSubcontractorAnalyticsPdf(getReportOptions());
+    } catch (err) {
+      toast.error('Please allow popups to print the Enterprise A4 report.');
     }
   };
 
@@ -277,15 +304,30 @@ export function SubcontractReportPage() {
               <span>Showing <strong>{filtered.length}</strong> entries</span>
               {fromDate || toDate ? <span>({fromDate || '...'} to {toDate || '...'})</span> : null}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={<Eye className="w-3.5 h-3.5 text-indigo-600" />}
+                onClick={() => {
+                  if (filtered.length === 0) {
+                    toast.info('No records in the selected date range to preview.');
+                    return;
+                  }
+                  setIsPreviewOpen(true);
+                }}
+                className="text-xs h-8 border-indigo-300 text-indigo-700 bg-indigo-50 hover:bg-indigo-100 font-semibold"
+              >
+                Preview A4 Report
+              </Button>
               <Button
                 variant="outline"
                 size="sm"
                 leftIcon={<Printer className="w-3.5 h-3.5" />}
-                onClick={() => window.print()}
+                onClick={handlePrintEnterprise}
                 className="text-xs h-8"
               >
-                Print
+                Print / Save PDF
               </Button>
               <Button
                 variant="primary"
@@ -295,7 +337,7 @@ export function SubcontractReportPage() {
                 disabled={exportingPdf}
                 className="text-xs h-8 font-semibold shadow-xs"
               >
-                {exportingPdf ? 'Generating A4 PDF...' : 'Download A4 PDF Report'}
+                {exportingPdf ? 'Generating A4 PDF...' : 'Download A4 PDF'}
               </Button>
             </div>
           </div>
@@ -418,6 +460,52 @@ export function SubcontractReportPage() {
           </div>
         )}
       </div>
+
+      {/* Enterprise A4 Report Preview Modal */}
+      {isPreviewOpen && (
+        <Modal
+          isOpen={isPreviewOpen}
+          onClose={() => setIsPreviewOpen(false)}
+          title="Enterprise A4 Subcontractor Report Preview"
+          size="xl"
+        >
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border">
+              <span className="text-xs text-text-secondary">
+                A4 Portrait Enterprise Template &bull; Analytics &amp; Graphs on Final Page
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  leftIcon={<Printer className="w-3.5 h-3.5" />}
+                  onClick={handlePrintEnterprise}
+                  className="text-xs h-8"
+                >
+                  Print / Save PDF
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  leftIcon={<Download className="w-3.5 h-3.5" />}
+                  onClick={handleDownloadPdf}
+                  disabled={exportingPdf}
+                  className="text-xs h-8"
+                >
+                  {exportingPdf ? 'Downloading...' : 'Download PDF'}
+                </Button>
+              </div>
+            </div>
+            <div className="max-h-[75vh] overflow-y-auto bg-slate-100 p-4 rounded-lg border border-border">
+              <div
+                className="bg-white shadow-lg mx-auto p-4 rounded-xs"
+                style={{ width: '740px', maxWidth: '100%' }}
+                dangerouslySetInnerHTML={{ __html: previewHtml }}
+              />
+            </div>
+          </div>
+        </Modal>
+      )}
     </PageContainer>
   );
 }
