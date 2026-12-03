@@ -1,4 +1,5 @@
 import html2pdf from 'html2pdf.js';
+import * as XLSX from 'xlsx';
 
 const PALETTE = [
   '#059669', // emerald-600
@@ -643,4 +644,126 @@ export function printSubcontractorAnalyticsPdf(options) {
     </html>
   `);
   printWindow.document.close();
+}
+
+/**
+ * Generates and downloads a multi-sheet Enterprise Excel (.xlsx) Subcontractor Report.
+ */
+export function exportSubcontractorExcelReport({
+  rows = [],
+  fromDate = '',
+  toDate = '',
+  subcontractorLabel = 'All Subcontractors',
+  siteLabel = 'All Sites / Projects',
+  filename = 'Subcontractor_Enterprise_Report.xlsx',
+}) {
+  const list = Array.isArray(rows) ? rows : [];
+  let totalAmount = 0;
+  let totalMandays = 0;
+  const subMap = new Map();
+  const dateMap = new Map();
+
+  const sortedRows = [...list].sort((a, b) => {
+    const da = String(a.date || a.wage_date || a.week_start || '');
+    const db = String(b.date || b.wage_date || b.week_start || '');
+    return db.localeCompare(da);
+  });
+
+  sortedRows.forEach((r) => {
+    const amt = Number(r.amount ?? r.total_amount ?? r.gross_amount ?? r.net_payable ?? r.total_wo_value ?? 0) || 0;
+    const mandays = Number(r.mandays ?? r.total_mandays ?? 0) || 0;
+    const subName = String(r.contractor_name || r.subcontractor_name || 'Subcontractor').trim();
+    const trade = String(r.trade_category || r.contractor_type_name || 'General').trim();
+    const dateKey = String(r.date || r.wage_date || r.week_start || '').split('T')[0].split(' ')[0] || 'N/A';
+
+    totalAmount += amt;
+    totalMandays += mandays;
+
+    const prevSub = subMap.get(subName) || { amount: 0, mandays: 0, count: 0, trade };
+    prevSub.amount += amt;
+    prevSub.mandays += mandays;
+    prevSub.count += 1;
+    subMap.set(subName, prevSub);
+
+    if (dateKey !== 'N/A') {
+      dateMap.set(dateKey, (dateMap.get(dateKey) || 0) + amt);
+    }
+  });
+
+  const subAgg = Array.from(subMap.entries())
+    .map(([name, info]) => ({ name, ...info }))
+    .sort((a, b) => b.amount - a.amount);
+
+  const dateAgg = Array.from(dateMap.entries())
+    .map(([date, amount]) => ({ date, amount }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const wb = XLSX.utils.book_new();
+
+  // Sheet 1: Executive Summary & Rollup
+  const summaryData = [
+    ['KS CONSTRUCTION - SUBCONTRACTOR ENTERPRISE REPORT'],
+    ['Period', `${fromDate || 'Start'} to ${toDate || 'Present'}`],
+    ['Subcontractor', subcontractorLabel],
+    ['Site / Project', siteLabel],
+    ['Generated On', new Date().toLocaleString('en-IN')],
+    [],
+    ['EXECUTIVE KPIs'],
+    ['Total Expenditure (INR)', Math.round(totalAmount)],
+    ['Total Mandays / Qty', Number(totalMandays.toFixed(2))],
+    ['Total Entries', sortedRows.length],
+    ['Average Cost Per Entry (INR)', sortedRows.length > 0 ? Math.round(totalAmount / sortedRows.length) : 0],
+    [],
+    ['SUBCONTRACTOR SUMMARY ROLLUP'],
+    ['#', 'Subcontractor', 'Trade', 'Entries', 'Mandays / Qty', 'Total Payout (INR)', 'Share (%)'],
+    ...subAgg.map((s, idx) => [
+      idx + 1,
+      s.name,
+      s.trade,
+      s.count,
+      Number(s.mandays.toFixed(2)),
+      Math.round(s.amount),
+      totalAmount > 0 ? Number(((s.amount / totalAmount) * 100).toFixed(1)) : 0,
+    ]),
+    ['', 'GRAND TOTAL', '', sortedRows.length, Number(totalMandays.toFixed(2)), Math.round(totalAmount), 100],
+  ];
+  const wsSummary = XLSX.utils.aoa_to_sheet(summaryData);
+  wsSummary['!cols'] = [{ wch: 6 }, { wch: 28 }, { wch: 20 }, { wch: 12 }, { wch: 16 }, { wch: 20 }, { wch: 12 }];
+  XLSX.utils.book_append_sheet(wb, wsSummary, 'Executive Summary');
+
+  // Sheet 2: Detailed Ledger
+  const ledgerData = [
+    ['#', 'Date', 'Ref No', 'Subcontractor', 'Trade', 'Site / Project', 'Mandays / Qty', 'Amount (INR)', 'Status'],
+    ...sortedRows.map((r, idx) => {
+      const amt = Number(r.amount ?? r.total_amount ?? r.gross_amount ?? r.net_payable ?? r.total_wo_value ?? 0) || 0;
+      const mandays = Number(r.mandays ?? r.total_mandays ?? 0) || 0;
+      return [
+        idx + 1,
+        formatDateShort(r.date || r.wage_date || r.week_start),
+        r.voucher_no || r.work_order_no || r.ref_no || `#${r.id || idx + 1}`,
+        r.contractor_name || r.subcontractor_name || '—',
+        r.trade_category || r.contractor_type_name || '—',
+        r.site_name || r.project_name || '—',
+        Number(mandays.toFixed(2)),
+        Math.round(amt),
+        r.status || r.status_name || 'SUBMITTED',
+      ];
+    }),
+    ['', '', '', '', '', 'GRAND TOTAL', Number(totalMandays.toFixed(2)), Math.round(totalAmount), ''],
+  ];
+  const wsLedger = XLSX.utils.aoa_to_sheet(ledgerData);
+  wsLedger['!cols'] = [{ wch: 6 }, { wch: 14 }, { wch: 14 }, { wch: 24 }, { wch: 18 }, { wch: 24 }, { wch: 14 }, { wch: 16 }, { wch: 14 }];
+  XLSX.utils.book_append_sheet(wb, wsLedger, 'Detailed Ledger');
+
+  // Sheet 3: Date-Wise Trend
+  const trendData = [
+    ['Date', 'Total Spend (INR)'],
+    ...dateAgg.map((d) => [formatDateShort(d.date), Math.round(d.amount)]),
+  ];
+  const wsTrend = XLSX.utils.aoa_to_sheet(trendData);
+  wsTrend['!cols'] = [{ wch: 16 }, { wch: 20 }];
+  XLSX.utils.book_append_sheet(wb, wsTrend, 'Date-Wise Trend');
+
+  const xlsxFilename = filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`;
+  XLSX.writeFile(wb, xlsxFilename);
 }

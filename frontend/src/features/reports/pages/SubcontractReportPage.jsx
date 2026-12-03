@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import {
   IndianRupee, Users, FileText, Calendar, Printer, Download,
-  TrendingUp, Layers, Building2, Eye
+  TrendingUp, Layers, Building2, Eye, FileSpreadsheet
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip,
@@ -23,7 +23,8 @@ import { Modal } from '../../../components/ui/Modal';
 import {
   generateSubcontractorAnalyticsPdf,
   buildSubcontractorEnterpriseHtml,
-  printSubcontractorAnalyticsPdf
+  printSubcontractorAnalyticsPdf,
+  exportSubcontractorExcelReport
 } from '../utils/subcontractPdfReportUtils';
 
 const CHART_COLORS = ['#059669', '#2563eb', '#7c3aed', '#d97706', '#e11d48', '#0891b2'];
@@ -199,6 +200,24 @@ export function SubcontractReportPage() {
     }
   };
 
+  const handleDownloadExcel = () => {
+    if (filtered.length === 0) {
+      toast.info('No records in the selected date range to export to Excel.');
+      return;
+    }
+    try {
+      const opts = getReportOptions();
+      exportSubcontractorExcelReport({
+        ...opts,
+        filename: `Subcontractor_Report_${fromDate || 'all'}_to_${toDate || 'all'}.xlsx`,
+      });
+      toast.success('Enterprise Excel (.xlsx) report downloaded!');
+    } catch (err) {
+      console.error(err);
+      toast.error('Failed to export Excel report.');
+    }
+  };
+
   const breadcrumbs = [
     { label: 'Dashboard', href: '/dashboard' },
     { label: 'Reports & Analytics', href: '/reports/subcontracts' },
@@ -305,6 +324,15 @@ export function SubcontractReportPage() {
               {fromDate || toDate ? <span>({fromDate || '...'} to {toDate || '...'})</span> : null}
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={<FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />}
+                onClick={handleDownloadExcel}
+                className="text-xs h-8 border-emerald-300 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 font-semibold"
+              >
+                Export Excel (.xlsx)
+              </Button>
               <Button
                 variant="outline"
                 size="sm"
@@ -475,6 +503,15 @@ export function SubcontractReportPage() {
                 A4 Portrait Enterprise Template &bull; Analytics &amp; Graphs on Final Page
               </span>
               <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  leftIcon={<FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />}
+                  onClick={handleDownloadExcel}
+                  className="text-xs h-8 border-emerald-300 text-emerald-700 bg-emerald-50 hover:bg-emerald-100"
+                >
+                  Export Excel
+                </Button>
                 <Button
                   variant="outline"
                   size="sm"
