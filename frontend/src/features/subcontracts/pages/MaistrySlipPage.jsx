@@ -106,7 +106,10 @@ export function MaistrySlipPage() {
 
   // Options
   const [enableMaistryPct, setEnableMaistryPct] = useState(false);
+  const [maistryMode, setMaistryMode] = useState('amount'); // 'amount' (direct ₹) | 'pct' (%)
+  const [maistryAdjustType, setMaistryAdjustType] = useState('deduct'); // 'add' | 'deduct'
   const [maistryPctValue, setMaistryPctValue] = useState(5);
+  const [maistryAmountValue, setMaistryAmountValue] = useState(0);
   const [roundOff, setRoundOff] = useState(true);
 
   // Table Categories & Rows
@@ -221,7 +224,10 @@ export function MaistrySlipPage() {
     }
 
     if (slip.enable_maistry_pct !== undefined) setEnableMaistryPct(Boolean(slip.enable_maistry_pct));
+    if (slip.maistry_mode !== undefined) setMaistryMode(slip.maistry_mode);
+    if (slip.maistry_adjust_type !== undefined) setMaistryAdjustType(slip.maistry_adjust_type);
     if (slip.maistry_pct_value !== undefined) setMaistryPctValue(slip.maistry_pct_value);
+    if (slip.maistry_amount_value !== undefined) setMaistryAmountValue(slip.maistry_amount_value);
     if (slip.round_off !== undefined) setRoundOff(Boolean(slip.round_off));
   };
 
@@ -540,7 +546,7 @@ export function MaistrySlipPage() {
     });
   };
 
-  // Calculate totals with editable maistry percentage
+  // Calculate totals with editable maistry percentage OR direct ₹ amount (Add or Deduct)
   const { subTotal, grandTotal, maistryCommission } = useMemo(() => {
     let total = 0;
     categories.forEach(cat => {
@@ -551,13 +557,19 @@ export function MaistrySlipPage() {
       });
     });
 
-    const isCommissionActive = Boolean(enableMaistryPct && Number(maistryPctValue) > 0);
-    let commission = 0;
-    if (isCommissionActive) {
-      commission = Math.round(total * (Number(maistryPctValue) / 100));
+    const activeVal = maistryMode === 'amount' ? Number(maistryAmountValue) : Number(maistryPctValue);
+    const isAdjustmentActive = Boolean(enableMaistryPct && activeVal > 0);
+    let adjustment = 0;
+    if (isAdjustmentActive) {
+      adjustment = maistryMode === 'amount'
+        ? Math.round(activeVal)
+        : Math.round(total * (activeVal / 100));
     }
 
-    let finalTotal = total + commission;
+    let finalTotal = maistryAdjustType === 'deduct'
+      ? Math.max(0, total - adjustment)
+      : total + adjustment;
+
     if (roundOff) {
       finalTotal = Math.round(finalTotal / 10) * 10;
     } else {
@@ -566,10 +578,10 @@ export function MaistrySlipPage() {
 
     return {
       subTotal: Math.round(total * 100) / 100,
-      maistryCommission: commission,
+      maistryCommission: adjustment,
       grandTotal: finalTotal
     };
-  }, [categories, enableMaistryPct, maistryPctValue, roundOff]);
+  }, [categories, enableMaistryPct, maistryMode, maistryAdjustType, maistryPctValue, maistryAmountValue, roundOff]);
 
   // Reload Logs from DB and Site Labour Store
   const handleReloadLogs = async (targetConId = null, targetStart = null, targetSiteId = null, forceAutoAlign = false) => {
@@ -803,7 +815,10 @@ export function MaistrySlipPage() {
       categories,
       grand_total: grandTotal,
       enable_maistry_pct: enableMaistryPct,
+      maistry_mode: maistryMode,
+      maistry_adjust_type: maistryAdjustType,
       maistry_pct_value: maistryPctValue,
+      maistry_amount_value: maistryAmountValue,
       round_off: roundOff,
       saved_at: new Date().toISOString()
     };
@@ -910,7 +925,10 @@ export function MaistrySlipPage() {
     sub_total: subTotal,
     grand_total: grandTotal,
     enable_maistry_pct: enableMaistryPct,
+    maistry_mode: maistryMode,
+    maistry_adjust_type: maistryAdjustType,
     maistry_pct_value: maistryPctValue,
+    maistry_amount_value: maistryAmountValue,
     commission_amount: maistryCommission,
   });
 
@@ -1235,8 +1253,8 @@ export function MaistrySlipPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {/* Editable Maistry Percentage */}
-            <div className="flex items-center gap-2 bg-surface-muted/60 p-1 rounded-lg border border-border">
+            {/* Editable Maistry Amount / Percentage (Add or Deduct) */}
+            <div className="flex flex-wrap items-center gap-2 bg-surface-muted/60 p-1.5 rounded-lg border border-border">
               <label className="flex items-center gap-1.5 text-xs text-text-primary cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -1244,46 +1262,128 @@ export function MaistrySlipPage() {
                   onChange={(e) => setEnableMaistryPct(e.target.checked)}
                   className="rounded border-border text-primary focus:ring-primary h-3.5 w-3.5"
                 />
-                <span className="font-bold text-xs">{selectedMaistry.name} (%)</span>
+                <span className="font-bold text-xs">{selectedMaistry.name}</span>
               </label>
-              <div className="flex items-center gap-1 bg-white border border-border rounded px-1.5 py-0.5">
-                <input
-                  type="number"
-                  step="0.5"
-                  min="0"
-                  max="100"
-                  value={maistryPctValue}
-                  onChange={(e) => {
-                    const val = parseFloat(e.target.value);
-                    setMaistryPctValue(isNaN(val) ? 0 : val);
-                    if (!enableMaistryPct && !isNaN(val) && val > 0) {
-                      setEnableMaistryPct(true);
-                    }
+
+              {/* Add (+) vs Deduct (-) Toggle */}
+              <div className="flex rounded border border-border bg-white overflow-hidden text-[10px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMaistryAdjustType('deduct');
+                    setEnableMaistryPct(true);
                   }}
-                  className="w-12 text-right bg-transparent border-none p-0 text-xs font-mono font-bold focus:outline-none focus:ring-0"
-                  placeholder="%"
-                />
-                <span className="text-[11px] font-extrabold text-text-muted">%</span>
+                  className={`px-2 py-0.5 transition-colors cursor-pointer ${
+                    maistryAdjustType === 'deduct'
+                      ? 'bg-rose-600 text-white'
+                      : 'text-text-secondary hover:bg-surface-muted'
+                  }`}
+                >
+                  - Deduct
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMaistryAdjustType('add');
+                    setEnableMaistryPct(true);
+                  }}
+                  className={`px-2 py-0.5 transition-colors cursor-pointer ${
+                    maistryAdjustType === 'add'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-text-secondary hover:bg-surface-muted'
+                  }`}
+                >
+                  + Add
+                </button>
               </div>
-              <div className="hidden sm:flex items-center gap-1">
-                {[5, 7.5, 10, 15].map(pct => (
-                  <button
-                    key={pct}
-                    type="button"
-                    onClick={() => {
-                      setEnableMaistryPct(true);
-                      setMaistryPctValue(pct);
+
+              {/* Amount (₹) vs Percentage (%) Toggle */}
+              <div className="flex rounded border border-border bg-white overflow-hidden text-[10px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setMaistryMode('amount')}
+                  className={`px-2 py-0.5 transition-colors cursor-pointer ${
+                    maistryMode === 'amount'
+                      ? 'bg-slate-800 text-white'
+                      : 'text-text-secondary hover:bg-surface-muted'
+                  }`}
+                >
+                  ₹ Amt
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMaistryMode('pct')}
+                  className={`px-2 py-0.5 transition-colors cursor-pointer ${
+                    maistryMode === 'pct'
+                      ? 'bg-slate-800 text-white'
+                      : 'text-text-secondary hover:bg-surface-muted'
+                  }`}
+                >
+                  % Pct
+                </button>
+              </div>
+
+              {maistryMode === 'amount' ? (
+                <div className="flex items-center gap-1 bg-white border border-border rounded px-2 py-0.5">
+                  <span className="text-[11px] font-extrabold text-text-muted">₹</span>
+                  <input
+                    type="number"
+                    step="10"
+                    min="0"
+                    value={maistryAmountValue}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      setMaistryAmountValue(isNaN(val) ? 0 : val);
+                      if (!enableMaistryPct && !isNaN(val) && val > 0) {
+                        setEnableMaistryPct(true);
+                      }
                     }}
-                    className={`px-1.5 py-0.5 text-[10px] font-bold rounded transition-colors ${
-                      enableMaistryPct && Number(maistryPctValue) === pct
-                        ? 'bg-primary text-white'
-                        : 'bg-white hover:bg-surface-muted text-text-secondary border border-border'
-                    }`}
-                  >
-                    {pct}%
-                  </button>
-                ))}
-              </div>
+                    className="w-20 text-right bg-transparent border-none p-0 text-xs font-mono font-bold focus:outline-none focus:ring-0"
+                    placeholder="Amount"
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-1 bg-white border border-border rounded px-1.5 py-0.5">
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="100"
+                      value={maistryPctValue}
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        setMaistryPctValue(isNaN(val) ? 0 : val);
+                        if (!enableMaistryPct && !isNaN(val) && val > 0) {
+                          setEnableMaistryPct(true);
+                        }
+                      }}
+                      className="w-12 text-right bg-transparent border-none p-0 text-xs font-mono font-bold focus:outline-none focus:ring-0"
+                      placeholder="%"
+                    />
+                    <span className="text-[11px] font-extrabold text-text-muted">%</span>
+                  </div>
+                  <div className="hidden sm:flex items-center gap-1">
+                    {[5, 7.5, 10, 15].map(pct => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => {
+                          setEnableMaistryPct(true);
+                          setMaistryPctValue(pct);
+                        }}
+                        className={`px-1.5 py-0.5 text-[10px] font-bold rounded transition-colors ${
+                          enableMaistryPct && Number(maistryPctValue) === pct
+                            ? 'bg-primary text-white'
+                            : 'bg-white hover:bg-surface-muted text-text-secondary border border-border'
+                        }`}
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
 
             <label className="flex items-center gap-1.5 text-xs text-text-primary cursor-pointer select-none">
@@ -1511,8 +1611,8 @@ export function MaistrySlipPage() {
                   ))
                 )}
 
-                {/* Subtotal & Editable Commission Rows if Maistry % is Enabled */}
-                {enableMaistryPct && Number(maistryPctValue) > 0 && (
+                {/* Subtotal & Editable Commission / Deduction Rows */}
+                {enableMaistryPct && (maistryMode === 'amount' ? Number(maistryAmountValue) > 0 : Number(maistryPctValue) > 0) && (
                   <>
                     <tr className="border-t-2 border-black font-bold bg-black/[0.02]">
                       <td colSpan={11} className="py-1.5 px-3 text-right uppercase tracking-wider border-r border-black font-extrabold text-xs sm:text-sm">
@@ -1526,27 +1626,46 @@ export function MaistrySlipPage() {
                       <td colSpan={11} className="py-1.5 px-3 text-right uppercase tracking-wider border-r border-black font-extrabold text-xs sm:text-sm">
                         <div className="flex items-center justify-end gap-2">
                           <span>{selectedMaistry.name}</span>
-                          <span className="text-black/70 font-semibold">(COMMISSION):</span>
-                          <div className="inline-flex items-center gap-1 border border-black/50 rounded px-1.5 py-0.5 bg-white print:border-none print:p-0">
-                            <input
-                              type="number"
-                              step="0.5"
-                              min="0"
-                              max="100"
-                              value={maistryPctValue}
-                              onChange={(e) => {
-                                const val = parseFloat(e.target.value);
-                                setMaistryPctValue(isNaN(val) ? 0 : val);
-                              }}
-                              className="w-14 text-right bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-xs sm:text-sm font-mono font-bold"
-                            />
-                            <span className="font-bold">%</span>
-                          </div>
+                          <span className="text-black/70 font-semibold">
+                            ({maistryAdjustType === 'deduct' ? 'DEDUCTION' : 'COMMISSION'}):
+                          </span>
+                          {maistryMode === 'amount' ? (
+                            <div className="inline-flex items-center gap-1 border border-black/50 rounded px-1.5 py-0.5 bg-white print:border-none print:p-0">
+                              <span className="font-bold">₹</span>
+                              <input
+                                type="number"
+                                step="10"
+                                min="0"
+                                value={maistryAmountValue}
+                                onChange={(e) => {
+                                  const val = parseFloat(e.target.value);
+                                  setMaistryAmountValue(isNaN(val) ? 0 : val);
+                                }}
+                                className="w-20 text-right bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-xs sm:text-sm font-mono font-bold"
+                              />
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center gap-1 border border-black/50 rounded px-1.5 py-0.5 bg-white print:border-none print:p-0">
+                              <input
+                                type="number"
+                                step="0.5"
+                                min="0"
+                                max="100"
+                                value={maistryPctValue}
+                                onChange={(e) => {
+                                  const val = parseFloat(e.target.value);
+                                  setMaistryPctValue(isNaN(val) ? 0 : val);
+                                }}
+                                className="w-14 text-right bg-transparent border-none p-0 focus:outline-none focus:ring-0 text-xs sm:text-sm font-mono font-bold"
+                              />
+                              <span className="font-bold">%</span>
+                            </div>
+                          )}
                           <span>:</span>
                         </div>
                       </td>
                       <td className="py-1.5 px-3 text-right font-mono text-sm sm:text-base font-bold whitespace-nowrap">
-                        ₹{maistryCommission.toLocaleString('en-IN')}
+                        {maistryAdjustType === 'deduct' ? '- ' : ''}₹{maistryCommission.toLocaleString('en-IN')}
                       </td>
                     </tr>
                   </>

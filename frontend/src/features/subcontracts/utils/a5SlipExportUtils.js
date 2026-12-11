@@ -248,33 +248,49 @@ const buildA5SlipHtml = (item) => {
     `;
   }
 
-  // Commission & Subtotal Row if applicable
+  // Commission / Deduction & Subtotal Row if applicable
   let commissionHtml = '';
   let subtotalHtml = '';
   const hasCommission = Boolean(item.enable_maistry_pct ?? savedSlip?.enable_maistry_pct);
+  const maistryMode = item.maistry_mode ?? savedSlip?.maistry_mode ?? 'pct';
+  const adjustType = item.maistry_adjust_type ?? savedSlip?.maistry_adjust_type ?? 'add';
   const commPct = Number(item.maistry_pct_value ?? savedSlip?.maistry_pct_value ?? 0);
+  const commAmtInput = Number(item.maistry_amount_value ?? savedSlip?.maistry_amount_value ?? 0);
+
+  const subTotalBase = Number(item.sub_total ?? grandTotal);
   let finalGrandTotal = grandTotal;
 
-  if (hasCommission && commPct > 0) {
-    const commAmt = Math.round(grandTotal * (commPct / 100));
-    finalGrandTotal = grandTotal + commAmt;
+  const isCommActive = hasCommission && (maistryMode === 'amount' ? commAmtInput > 0 : commPct > 0);
+  if (isCommActive) {
+    const commAmt = maistryMode === 'amount'
+      ? Math.round(commAmtInput)
+      : Math.round(subTotalBase * (commPct / 100));
+
+    finalGrandTotal = item.grand_total !== undefined
+      ? Number(item.grand_total)
+      : (adjustType === 'deduct' ? Math.max(0, subTotalBase - commAmt) : subTotalBase + commAmt);
+
+    const labelSuffix = maistryMode === 'amount'
+      ? (adjustType === 'deduct' ? 'DEDUCTION' : 'COMMISSION')
+      : `${adjustType === 'deduct' ? 'DEDUCTION' : 'COMMISSION'} ${commPct}%`;
+
     subtotalHtml = `
       <tr style="border-top: 2px solid #000; font-weight: bold; background: rgba(0,0,0,0.02);">
         <td colspan="11" style="border-right: 1px solid #000; padding: 5px 12px; text-align: right; font-size: 13.5px; text-transform: uppercase; font-weight: 800; vertical-align: middle;">
           SUBTOTAL :
         </td>
         <td style="padding: 5px 10px; text-align: right; font-size: 14.5px; font-weight: 800; font-family: monospace; vertical-align: middle; white-space: nowrap;">
-          ₹${Math.round(grandTotal).toLocaleString('en-IN')}
+          ₹${Math.round(subTotalBase).toLocaleString('en-IN')}
         </td>
       </tr>
     `;
     commissionHtml = `
       <tr style="border-top: 1px solid #000; font-weight: bold; background: rgba(0,0,0,0.03);">
         <td colspan="11" style="border-right: 1px solid #000; padding: 5px 12px; text-align: right; font-size: 13.5px; text-transform: uppercase; font-weight: 800; vertical-align: middle;">
-          ${contractorName} (${commPct}%) :
+          ${contractorName} (${labelSuffix}) :
         </td>
         <td style="padding: 5px 10px; text-align: right; font-size: 14.5px; font-weight: 800; font-family: monospace; vertical-align: middle; white-space: nowrap;">
-          ₹${commAmt.toLocaleString('en-IN')}
+          ${adjustType === 'deduct' ? '- ' : ''}₹${commAmt.toLocaleString('en-IN')}
         </td>
       </tr>
     `;
