@@ -265,9 +265,9 @@ export function MaistrySlipPage() {
                 if (reg.subcontractor_id) setSelectedMaistryId(String(reg.subcontractor_id));
                 setLoadedSlipMeta({
                   site_name: reg.site_name,
-                  client_name: reg.client_name || 'ALAGURAJA',
+                  client_name: reg.client_name || '',
                   contractor_name: reg.contractor_name,
-                  trade: reg.trade || reg.trade_name || 'PAINTER',
+                  trade: reg.contractor_type_name || reg.trade || reg.trade_name || 'Subcontractor',
                 });
                 loadSlipIntoForm({
                   ...reg,
@@ -394,15 +394,21 @@ export function MaistrySlipPage() {
 
   const selectedSite = useMemo(() => {
     const found = sites.find(s => String(s.id) === String(selectedSiteId));
-    if (found) return found;
+    if (found) {
+      const hasRealClient = found.client && found.client !== 'Project Client';
+      return {
+        ...found,
+        client: hasRealClient ? found.client : (loadedSlipMeta?.client_name || found.client || 'Client')
+      };
+    }
     if (loadedSlipMeta?.site_name) {
       return {
         id: selectedSiteId,
         name: loadedSlipMeta.site_name,
-        client: loadedSlipMeta.client_name || 'ALAGURAJA'
+        client: loadedSlipMeta.client_name || 'Client'
       };
     }
-    return sites[0] || { name: 'BHARANI CORTON', client: 'ALAGURAJA' };
+    return sites[0] || { name: 'Site Name', client: 'Client' };
   }, [sites, selectedSiteId, loadedSlipMeta]);
 
   const selectedMaistry = useMemo(() => {
@@ -412,10 +418,10 @@ export function MaistrySlipPage() {
       return {
         id: selectedMaistryId,
         name: loadedSlipMeta.contractor_name,
-        trade: loadedSlipMeta.trade || 'PAINTER'
+        trade: loadedSlipMeta.trade || 'Subcontractor'
       };
     }
-    return maistries[0] || { name: 'KANNADHASAN', trade: 'PAINTER' };
+    return maistries[0] || { name: 'Subcontractor', trade: 'Subcontractor' };
   }, [maistries, selectedMaistryId, loadedSlipMeta]);
 
   // Compute 7 days list from startDate with timezone immunity

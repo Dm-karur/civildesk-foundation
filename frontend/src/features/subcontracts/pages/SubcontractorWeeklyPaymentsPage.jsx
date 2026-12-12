@@ -347,6 +347,10 @@ export function SubcontractorWeeklyPaymentsPage() {
             uom: l.uom || 'Nos'
           }));
 
+          const matchedProj = pList.find(p => String(p.id) === String(reg.project_id));
+          const matchedSite = sList.find(s => String(s.id) === String(reg.site_id));
+          const resolvedClientName = reg.client_name || matchedSite?.client_name || matchedProj?.client_name || '';
+
           realWeeklyPayments.push({
             id: `dwr-${reg.id}`,
             daily_wage_register_id: reg.id,
@@ -356,9 +360,10 @@ export function SubcontractorWeeklyPaymentsPage() {
             week_start: reg.wage_date || reg.week_start || '',
             week_end: reg.wage_date || reg.week_end || '',
             project_id: String(reg.project_id || (pList[0]?.id || '1')),
-            project_name: reg.project_name || pList.find(p => String(p.id) === String(reg.project_id))?.project_name || 'Site Project',
+            project_name: reg.project_name || matchedProj?.project_name || 'Site Project',
+            client_name: resolvedClientName,
             site_id: String(reg.site_id || 'SITE-01'),
-            site_name: reg.site_name || sList.find(s => String(s.id) === String(reg.site_id))?.site_name || `Site #${reg.site_id || ''}`,
+            site_name: reg.site_name || matchedSite?.site_name || `Site #${reg.site_id || ''}`,
             contractor_id: String(reg.subcontractor_id || reg.contractor_id || ''),
             contractor_name: reg.subcontractor_name || reg.contractor_name || 'Subcontractor',
             trade_category: reg.contractor_type_name || reg.trade_category || 'Labour Gang',

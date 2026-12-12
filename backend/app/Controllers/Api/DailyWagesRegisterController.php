@@ -24,9 +24,10 @@ class DailyWagesRegisterController extends LabourApiController
 
         $companyId = $this->companyId($u);
         $b = db_connect()->table('daily_wage_registers d')
-            ->select('d.*,p.project_code,p.project_name,s.site_code,s.site_name,sc.contractor_code,sc.contractor_name,ct.contractor_type_name,ct.contractor_type_code')
-            ->join('projects p', 'p.id=d.project_id', 'left')
+            ->select('d.*,p.project_code,p.project_name,cl.client_name,cl.client_code,s.site_code,s.site_name,sc.contractor_code,sc.contractor_name,ct.contractor_type_name,ct.contractor_type_code')
             ->join('project_sites s', 's.id=d.site_id')
+            ->join('projects p', 'p.id=COALESCE(NULLIF(d.project_id,0), s.project_id)', 'left')
+            ->join('clients cl', 'cl.id=p.client_id', 'left')
             ->join('subcontractors sc', 'sc.id=d.subcontractor_id')
             ->join('subcontractors_contractor_type_masters ct', 'ct.id=sc.contractor_type_id', 'left')
             ->where('d.company_id', $companyId)
@@ -112,10 +113,12 @@ class DailyWagesRegisterController extends LabourApiController
 
         $companyId = $this->companyId($u);
         $row = db_connect()->table('daily_wage_registers d')
-            ->select('d.*,p.project_code,p.project_name,s.site_code,s.site_name,sc.contractor_code,sc.contractor_name')
-            ->join('projects p', 'p.id=d.project_id', 'left')
+            ->select('d.*,p.project_code,p.project_name,cl.client_name,cl.client_code,s.site_code,s.site_name,sc.contractor_code,sc.contractor_name,ct.contractor_type_name,ct.contractor_type_code')
             ->join('project_sites s', 's.id=d.site_id')
+            ->join('projects p', 'p.id=COALESCE(NULLIF(d.project_id,0), s.project_id)', 'left')
+            ->join('clients cl', 'cl.id=p.client_id', 'left')
             ->join('subcontractors sc', 'sc.id=d.subcontractor_id')
+            ->join('subcontractors_contractor_type_masters ct', 'ct.id=sc.contractor_type_id', 'left')
             ->where('d.id', $id)
             ->where('d.company_id', $companyId)
             ->where('d.deleted_at', null)
