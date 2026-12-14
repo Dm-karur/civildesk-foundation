@@ -82,20 +82,40 @@ export function SubcontractReportPage() {
       .list(params)
       .then((res) => {
         const list = res?.data?.registers ?? res?.data?.daily_wages ?? (Array.isArray(res?.data) ? res.data : []);
-        const normalized = (Array.isArray(list) ? list : []).map((r, idx) => ({
-          id: r.id || idx + 1,
-          date: r.wage_date || r.week_start || '',
-          voucher_no: r.voucher_no || r.register_no || `DWR-${String(r.id || idx + 1).padStart(5, '0')}`,
-          contractor_id: String(r.subcontractor_id || r.contractor_id || ''),
-          contractor_name: r.contractor_name || r.subcontractor_name || 'Subcontractor',
-          trade_category: r.trade_category || r.contractor_type_name || 'General',
-          site_id: String(r.site_id || ''),
-          site_name: r.site_name || r.project_name || 'Site',
-          project_name: r.project_name || '',
-          mandays: Number(r.total_mandays || 0),
-          amount: Number(r.total_amount || r.gross_amount || r.net_payable || 0),
-          status: r.status || 'SUBMITTED',
-        }));
+        const expenseKeywords = ['tea', 'bus', 'tiffin', 'food', 'snacks', 'water', 'transport', 'travel', 'bata', 'coffee', 'petrol', 'diesel', 'auto', 'expense', 'refreshment'];
+        const normalized = (Array.isArray(list) ? list : []).map((r, idx) => {
+          const lines = Array.isArray(r.lines) ? r.lines : [];
+          let computedMandays = 0;
+          if (lines.length > 0) {
+            lines.forEach((ln) => {
+              const cls = String(ln.classification || '').toLowerCase();
+              const desc = String(ln.description || '').toLowerCase().trim();
+              const isExp = cls === 'expense' || cls === 'equipment' || expenseKeywords.some((kw) => desc === kw || desc.includes(`${kw} `) || desc.includes(` ${kw}`));
+              if (!isExp && (cls === 'manpower' || !cls)) {
+                computedMandays += Number(ln.quantity || 0);
+              }
+            });
+          } else {
+            computedMandays = Number(r.total_mandays || 0);
+          }
+
+          return {
+            id: r.id || idx + 1,
+            date: r.wage_date || r.week_start || '',
+            voucher_no: r.voucher_no || r.register_no || `DWR-${String(r.id || idx + 1).padStart(5, '0')}`,
+            contractor_id: String(r.subcontractor_id || r.contractor_id || ''),
+            contractor_name: r.contractor_name || r.subcontractor_name || 'Subcontractor',
+            trade_category: r.trade_category || r.contractor_type_name || 'General',
+            site_id: String(r.site_id || ''),
+            site_name: r.site_name || r.project_name || 'Site',
+            project_name: r.project_name || '',
+            client_name: r.client_name || '',
+            mandays: computedMandays,
+            amount: Number(r.total_amount || r.gross_amount || r.net_payable || 0),
+            status: r.status || 'SUBMITTED',
+            lines,
+          };
+        });
         setRows(normalized);
         setPage(1);
       })

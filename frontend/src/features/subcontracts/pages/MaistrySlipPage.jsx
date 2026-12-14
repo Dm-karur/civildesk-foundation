@@ -707,6 +707,7 @@ export function MaistrySlipPage() {
       const itemOrder = [];
       let totalFound = 0;
       let totalCostFound = 0;
+      const expenseKeywords = ['tea', 'bus', 'tiffin', 'food', 'snacks', 'water', 'transport', 'travel', 'bata', 'coffee', 'petrol', 'diesel', 'auto', 'expense', 'refreshment'];
 
       // Only aggregate trades that were actually logged (no unwanted 0 rows)
       logsInRange.forEach(log => {
@@ -715,12 +716,17 @@ export function MaistrySlipPage() {
           log.trades.forEach(tr => {
             const rawName = (tr.item || tr.description || 'Labour').trim();
             if (!rawName) return;
+            const lowerName = rawName.toLowerCase();
+            const isExpenseItem = expenseKeywords.some(kw => lowerName === kw || lowerName.includes(`${kw} `) || lowerName.includes(` ${kw}`));
+            const rawCls = (tr.classification || 'manpower').toLowerCase();
+            const resolvedCls = isExpenseItem ? 'expense' : rawCls;
+
             if (!itemAgg[rawName]) {
               itemOrder.push(rawName);
               itemAgg[rawName] = {
                 rate: Number(tr.rate) || 0,
                 days: ['', '', '', '', '', '', ''],
-                classification: (tr.classification || 'manpower').toLowerCase(),
+                classification: resolvedCls,
               };
             }
             const currentVal = Number(itemAgg[rawName].days[colIdx]) || 0;
@@ -772,6 +778,15 @@ export function MaistrySlipPage() {
         }
 
         setCategories(activeCats.length > 0 ? activeCats : [{ category: 'LABOUR / MANPOWER', items: [] }]);
+
+        // Align slip header DATE to the latest logged date in the range (unless a specific editId was opened)
+        const loggedDates = logsInRange.map(l => l.date).filter(Boolean).sort();
+        if (loggedDates.length > 0 && (!editId || forceAutoAlign)) {
+          setSlipDate(loggedDates[loggedDates.length - 1]);
+        }
+        if (logsInRange.length > 1 && !editId) {
+          setRefNo(`WK-${effectiveStart.slice(5).replace('-', '')}-${effectiveEnd.slice(5).replace('-', '')}`);
+        }
 
         setSyncNotice({
           type: 'success',

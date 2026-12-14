@@ -72,18 +72,36 @@ class DailyWagesRegisterController extends LabourApiController
                 $groupedLines[$line['daily_wage_register_id']][] = $line;
             }
 
+            $expenseKeywords = ['tea', 'bus', 'tiffin', 'food', 'snacks', 'water', 'transport', 'travel', 'bata', 'coffee', 'petrol', 'diesel', 'auto', 'expense', 'refreshment'];
             foreach ($rows as &$r) {
                 $rLines = $groupedLines[$r['id']] ?? [];
                 $r['lines'] = $rLines;
                 $mandays = 0.0;
+                $labourAmt = 0.0;
+                $expenseAmt = 0.0;
                 $gross = (float) ($r['total_amount'] ?? 0);
                 foreach ($rLines as $ln) {
-                    $cls = strtolower($ln['classification'] ?? '');
-                    if ($cls === 'manpower' || empty($cls)) {
-                        $mandays += (float) ($ln['quantity'] ?? 0);
+                    $cls = strtolower(trim((string) ($ln['classification'] ?? '')));
+                    $descLower = strtolower(trim((string) ($ln['description'] ?? '')));
+                    $isExpenseDesc = false;
+                    foreach ($expenseKeywords as $kw) {
+                        if ($descLower === $kw || str_contains($descLower, $kw . ' ') || str_contains($descLower, ' ' . $kw)) {
+                            $isExpenseDesc = true;
+                            break;
+                        }
+                    }
+                    $qty = (float) ($ln['quantity'] ?? 0);
+                    $amt = (float) ($ln['amount'] ?? 0);
+                    if ($cls === 'expense' || $cls === 'equipment' || $isExpenseDesc) {
+                        $expenseAmt += $amt;
+                    } elseif ($cls === 'manpower' || empty($cls)) {
+                        $mandays += $qty;
+                        $labourAmt += $amt;
                     }
                 }
                 $r['total_mandays'] = $mandays;
+                $r['labour_amount'] = $labourAmt;
+                $r['expense_amount'] = $expenseAmt;
                 $r['avg_rate_per_day'] = $mandays > 0 ? round($gross / $mandays, 2) : ($gross > 0 ? $gross : 0);
                 $r['gross_amount'] = $gross;
                 $r['net_payable'] = $gross;

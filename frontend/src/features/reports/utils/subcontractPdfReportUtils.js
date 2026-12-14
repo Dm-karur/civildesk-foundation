@@ -238,7 +238,9 @@ export function buildSubcontractorEnterpriseHtml({
   const subMap = new Map();
   const dateMap = new Map();
   const tradeMap = new Map();
+  const itemMap = new Map();
   const siteSet = new Set();
+  const clientSet = new Set();
 
   const sortedRows = [...list].sort((a, b) => {
     const da = String(a.date || a.wage_date || a.week_start || '');
@@ -253,10 +255,12 @@ export function buildSubcontractorEnterpriseHtml({
     const trade = String(r.trade_category || r.contractor_type_name || 'General').trim();
     const dateKey = String(r.date || r.wage_date || r.week_start || '').split('T')[0].split(' ')[0] || 'N/A';
     const siteName = String(r.site_name || r.project_name || 'Site').trim();
+    const clientName = String(r.client_name || '').trim();
 
     totalAmount += amt;
     totalMandays += mandays;
     if (siteName) siteSet.add(siteName);
+    if (clientName) clientSet.add(clientName);
 
     const prevSub = subMap.get(subName) || { amount: 0, mandays: 0, count: 0, trade };
     prevSub.amount += amt;
@@ -268,7 +272,25 @@ export function buildSubcontractorEnterpriseHtml({
       dateMap.set(dateKey, (dateMap.get(dateKey) || 0) + amt);
     }
     tradeMap.set(trade, (tradeMap.get(trade) || 0) + amt);
+
+    if (Array.isArray(r.lines)) {
+      r.lines.forEach((ln) => {
+        const desc = String(ln.description || ln.item || 'Item').trim();
+        const qty = Number(ln.quantity || ln.qty || 0);
+        const rate = Number(ln.rate || 0);
+        const lineAmt = Number(ln.amount || qty * rate || 0);
+        if (qty <= 0 && lineAmt <= 0) return;
+        const key = `${desc}__${rate}`;
+        const prevItem = itemMap.get(key) || { description: desc, rate, qty: 0, amount: 0, classification: ln.classification || 'Manpower' };
+        prevItem.qty += qty;
+        prevItem.amount += lineAmt;
+        itemMap.set(key, prevItem);
+      });
+    }
   });
+
+  const itemAgg = Array.from(itemMap.values()).sort((a, b) => b.amount - a.amount);
+  const clientLabel = clientSet.size > 0 ? Array.from(clientSet).join(', ') : 'All Clients';
 
   const subAgg = Array.from(subMap.entries())
     .map(([name, info]) => ({ name, ...info }))
@@ -374,8 +396,9 @@ export function buildSubcontractorEnterpriseHtml({
         <tr>
           <td colspan="2" style="padding: 8px 18px; background-color: #1e293b; border-top: 1px solid #334155; font-size: 9.5px; color: #e2e8f0;">
             <strong style="color: #94a3b8;">PERIOD:</strong> ${escHtml(dateRangeText)} &nbsp;&nbsp;|&nbsp;&nbsp;
+            <strong style="color: #94a3b8;">CLIENT:</strong> ${escHtml(clientLabel)} &nbsp;&nbsp;|&nbsp;&nbsp;
             <strong style="color: #94a3b8;">SUBCONTRACTOR:</strong> ${escHtml(subcontractorLabel)} &nbsp;&nbsp;|&nbsp;&nbsp;
-            <strong style="color: #94a3b8;">SITE / PROJECT:</strong> ${escHtml(siteLabel)}
+            <strong style="color: #94a3b8;">SITE:</strong> ${escHtml(siteLabel)}
           </td>
         </tr>
       </table>
@@ -423,6 +446,44 @@ export function buildSubcontractorEnterpriseHtml({
           </thead>
           <tbody>
             ${rollupRowsHtml}
+          </tbody>
+        </table>
+      `
+          : ''
+      }
+
+      <!-- ITEMIZED PARTICULARS BREAKDOWN (MATCHES MAISTRY SLIP) -->
+      ${
+        itemAgg.length > 0
+          ? `
+        <div style="font-size: 10.5px; font-weight: 800; color: #0f172a; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 5px; border-left: 3px solid #7c3aed; padding-left: 7px;">
+          Itemized Particulars &amp; Rate Breakdown (${itemAgg.length} Items)
+        </div>
+        <table style="width: 100%; border-collapse: collapse; border: 1px solid #cbd5e1; margin-bottom: 14px;">
+          <thead>
+            <tr style="background-color: #f1f5f9; border-bottom: 1.5px solid #94a3b8;">
+              <th style="padding: 6px 8px; text-align: center; font-size: 8.5px; font-weight: 800; color: #334155; text-transform: uppercase; width: 28px;">#</th>
+              <th style="padding: 6px 8px; text-align: left; font-size: 8.5px; font-weight: 800; color: #334155; text-transform: uppercase;">Particulars / Description</th>
+              <th style="padding: 6px 8px; text-align: right; font-size: 8.5px; font-weight: 800; color: #334155; text-transform: uppercase; width: 80px;">Rate (₹)</th>
+              <th style="padding: 6px 8px; text-align: center; font-size: 8.5px; font-weight: 800; color: #334155; text-transform: uppercase; width: 70px;">Total Qty</th>
+              <th style="padding: 6px 8px; text-align: right; font-size: 8.5px; font-weight: 800; color: #334155; text-transform: uppercase; width: 95px;">Amount (₹)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${itemAgg
+              .map((it, idx) => {
+                const bg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
+                return `
+                  <tr style="background: ${bg}; border-bottom: 1px solid #e2e8f0;">
+                    <td style="padding: 5px 8px; text-align: center; font-size: 9.5px; color: #475569;">${idx + 1}</td>
+                    <td style="padding: 5px 8px; font-size: 9.5px; font-weight: 700; color: #0f172a;">${escHtml(it.description)}</td>
+                    <td style="padding: 5px 8px; text-align: right; font-size: 9.5px; font-family: Courier New, monospace; color: #334155;">${formatINR(it.rate)}</td>
+                    <td style="padding: 5px 8px; text-align: center; font-size: 9.5px; font-family: Courier New, monospace; font-weight: 700; color: #0f172a;">${it.qty % 1 === 0 ? it.qty : it.qty.toFixed(1)}</td>
+                    <td style="padding: 5px 8px; text-align: right; font-size: 9.5px; font-family: Courier New, monospace; font-weight: 800; color: #0f172a;">${formatINR(it.amount)}</td>
+                  </tr>
+                `;
+              })
+              .join('')}
           </tbody>
         </table>
       `
